@@ -123,12 +123,49 @@ describe("module layouts", () => {
     expect(names(c, "develop")).toEqual(["Minimal 2", "Minimal"]);
   });
 
-  it("deleting one leaves the workspaces built from it their arrangement", () => {
+  it("numbers a copy of a copy on from it, instead of stacking another number", () => {
+    const { c } = setup();
+    const a = c.saveModuleLayoutAs("develop", "RAW");
+    const copy = c.duplicateModuleLayout("develop", a);
+    c.duplicateModuleLayout("develop", copy);
+    expect(names(c, "develop")).toEqual(["RAW", "RAW 2", "RAW 3"]);
+  });
+
+  it("deleting one leaves the workspaces built from it their arrangement, and the module layout gone", () => {
     const { rig, c } = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal } }]);
     c.renameModuleLayout("develop", c.state().modules.develop[0].id, "Minimal");
     c.deleteModuleLayout("develop", c.state().modules.develop[0].id);
     expect(rig.saved()["user.a"].modules.develop).toEqual(minimal);
-    expect(names(c, "develop")).toEqual(["Culling"]);
+    expect(names(c, "develop")).toEqual([]);
+    expect(c.state().parts["user.a"].develop).toBeUndefined();
+    expect(c.usedBy("develop", "user.a:develop")).toEqual([]);
+  });
+
+  it("a deleted module layout doesn't come back in another window or after a restart", () => {
+    const { rig, c } = setup([{ id: "user.a", name: "Review", modules: { develop: minimal } }]);
+    c.deleteModuleLayout("develop", c.state().modules.develop[0].id);
+    c.renameWorkspace("user.a", "Review 2");
+    const other = createController(rig.api);
+    expect(names(other, "develop")).toEqual([]);
+    expect(names(c, "develop")).toEqual([]);
+    expect(rig.api.settings.get<{ modules: Record<string, unknown[]> }>("layouts", { modules: {} }).modules.develop).toEqual([]);
+  });
+
+  it("a workspace whose module layout was deleted links again once a module layout is picked for it", () => {
+    const { rig, c } = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal } }]);
+    c.deleteModuleLayout("develop", c.state().modules.develop[0].id);
+    rig.edit(raw);
+    const rawId = c.saveModuleLayoutAs("develop", "RAW");
+    c.setPart("user.a", "develop", rawId);
+    expect(c.state().parts["user.a"].develop).toBe(rawId);
+    expect(c.usedBy("develop", rawId).map((w) => w.id)).toEqual(["user.a"]);
+  });
+
+  it("a copy of a workspace whose module layout was deleted doesn't make it again", () => {
+    const { c } = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal } }]);
+    c.deleteModuleLayout("develop", c.state().modules.develop[0].id);
+    c.duplicateWorkspace("user.a");
+    expect(names(c, "develop")).toEqual([]);
   });
 });
 
@@ -185,6 +222,13 @@ describe("workspaces", () => {
     expect(c.workspaces().map((w) => w.name)).toEqual(["RAW editing", "Cull"]);
   });
 
+  it("numbers a copy of a copied workspace on from it", () => {
+    const { c } = setup([{ id: "user.a", name: "RAW editing", modules: { develop: raw } }]);
+    const copy = c.duplicateWorkspace("user.a");
+    c.duplicateWorkspace(copy);
+    expect(c.workspaces().map((w) => w.name)).toEqual(["RAW editing", "RAW editing 2", "RAW editing 3"]);
+  });
+
   it("has a shortcut per workspace that picks it, and none once deleted", () => {
     const { rig, c } = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal } }]);
     c.syncShortcuts();
@@ -209,6 +253,44 @@ describe("the layouts file", () => {
     const culling = Object.values(rig.saved()).find((s) => s.name === "Culling")!;
     expect(culling.modules).toEqual({ library: grid, develop: minimal });
     expect(c.workspaces().map((w) => w.name)).toEqual(["Mine", "Culling"]);
+  });
+
+  it("brings back a workspace that shows changed with its change, still changed from its module layout", () => {
+    const wide: ModuleLayoutDef = { rails: [{ side: "right", width: 360, panels: ["core.basic", "core.detail"] }] };
+    const source = setup([{ id: "user.a", name: "RAW editing", modules: { develop: raw } }]);
+    source.c.applyWorkspace("user.a");
+    source.rig.edit(wide);
+    source.rig.api.layouts.saved.save({ id: "user.a", name: "RAW editing", modules: { develop: wide } });
+    const from = source.c.exportText();
+    const { rig, c } = setup();
+    c.importText(from);
+    const imported = Object.values(rig.saved()).find((s) => s.name === "RAW editing")!;
+    expect(imported.modules.develop).toEqual(wide);
+    expect(c.state().modules.develop.find((l) => l.id === c.state().parts[imported.id].develop)?.def).toEqual(raw);
+  });
+
+  it("adds nothing when the same file is imported twice", () => {
+    const from = setup([
+      { id: "user.a", name: "Culling", modules: { library: grid, develop: minimal } },
+      { id: "user.b", name: "RAW editing", modules: { library: filmstrip, develop: raw } },
+    ]).c.exportText();
+    const { rig, c } = setup();
+    expect(c.importText(from)).toEqual({ workspaces: 2, moduleLayouts: 4 });
+    expect(c.importText(from)).toEqual({ workspaces: 0, moduleLayouts: 0 });
+    expect(Object.values(rig.saved()).map((s) => s.name)).toEqual(["Culling", "RAW editing"]);
+    expect(names(c, "develop")).toEqual(["Culling", "RAW editing"]);
+  });
+
+  it("brings back a workspace whose module layout was deleted without making the module layout again", () => {
+    const source = setup([{ id: "user.a", name: "Culling", modules: { library: grid, develop: minimal } }]);
+    source.c.deleteModuleLayout("develop", source.c.state().modules.develop[0].id);
+    const from = source.c.exportText();
+    const { rig, c } = setup();
+    c.importText(from);
+    const imported = Object.values(rig.saved()).find((s) => s.name === "Culling")!;
+    expect(imported.modules.develop).toEqual(minimal);
+    expect(names(c, "develop") ?? []).toEqual([]);
+    expect(names(c, "library")).toEqual(["Culling"]);
   });
 
   it("refuses text that isn't a layouts file", () => {

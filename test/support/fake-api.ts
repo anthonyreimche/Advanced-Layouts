@@ -10,6 +10,7 @@ import * as React from "react";
 import { create } from "zustand";
 import type {
   KeyActionContribution,
+  NoticeOptions,
   LayoutMenuContribution,
   ModuleLayoutDef,
   SafelightAPI,
@@ -37,8 +38,29 @@ type FakeMembers = Pick<
   keybindings: Pick<SafelightAPI["keybindings"], "getBinding">;
   preferences: Pick<SafelightAPI["preferences"], "open">;
   windows: Pick<SafelightAPI["windows"], "open" | "close">;
-  components: Pick<SafelightAPI["components"], "ShortcutField" | "LayoutExtensionsEditor">;
-  ui: Pick<SafelightAPI["ui"], "confirmDialog" | "alertDialog" | "Button" | "Select" | "TextInput" | "Section" | "Stack" | "Row" | "Card" | "tokens">;
+  components: Pick<
+    SafelightAPI["components"],
+    "ShortcutField" | "LayoutExtensionsEditor" | "MenuItem" | "MenuLabel" | "MenuSeparator" | "MenuNameField"
+  >;
+  files: Pick<SafelightAPI["files"], "saveText">;
+  ui: Pick<
+    SafelightAPI["ui"],
+    | "confirmDialog"
+    | "alertDialog"
+    | "notify"
+    | "onEscape"
+    | "Button"
+    | "Select"
+    | "TextInput"
+    | "Section"
+    | "Stack"
+    | "Row"
+    | "Card"
+    | "Text"
+    | "List"
+    | "ListRow"
+    | "tokens"
+  >;
 };
 
 export interface Rig {
@@ -56,6 +78,14 @@ export interface Rig {
   confirms: string[];
   /** What the next confirmDialog answers. */
   answer: { confirm: boolean };
+  notices: NoticeOptions[];
+  /** Every api.files.saveText call. */
+  savedFiles: { name: string; text: string; mime?: string }[];
+  /** What the next api.files.saveText rejects with, if anything. */
+  saveFailure: { error: Error | null };
+  /** Escape as core's keyboard hook hears it: the newest api.ui.onEscape
+   *  taker gets the key. False when nothing took it. */
+  pressEscape(): boolean;
 }
 
 const CUSTOM = "custom";
@@ -80,6 +110,9 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
   const windows: WindowContribution[] = [];
   const opened: string[] = [];
   const confirms: string[] = [];
+  const notices: NoticeOptions[] = [];
+  const savedFiles: { name: string; text: string; mime?: string }[] = [];
+  const saveFailure: { error: Error | null } = { error: null };
   let nextId = 0;
   const answer = { confirm: true };
 
@@ -165,6 +198,14 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
       ShortcutField: ({ actionId }) => React.createElement("span", { "data-testid": "shortcut-field", "data-action": actionId }),
       LayoutExtensionsEditor: ({ layoutId }) =>
         React.createElement("div", { "data-testid": "layout-extensions", "data-layout": layoutId }),
+      ...menuKit,
+    },
+    files: {
+      saveText: async (name, text, mime) => {
+        if (saveFailure.error) throw saveFailure.error;
+        savedFiles.push({ name, text, mime });
+        return true;
+      },
     },
     keybindings: { getBinding: (id) => (id.endsWith("bound") ? "Ctrl+1" : "") },
     preferences: { open: (id) => void opened.push(`prefs:${id ?? ""}`) },
@@ -173,11 +214,16 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
       close: (id) => void opened.push(`close:${id}`),
     },
     ui: {
+      onEscape: pushEscape,
       confirmDialog: async (o) => {
         confirms.push(o.message);
         return answer.confirm;
       },
       alertDialog: async (o) => void confirms.push(o.message),
+      notify: (notice) => {
+        notices.push(typeof notice === "string" ? { message: notice } : notice);
+        return { update: () => {}, close: () => {} };
+      },
       ...uiKit,
     },
   };
@@ -197,11 +243,70 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
     opened,
     confirms,
     answer,
+    notices,
+    savedFiles,
+    saveFailure,
+    pressEscape: () => {
+      const top = escapes.at(-1);
+      if (!top) return false;
+      top();
+      return true;
+    },
   };
 }
 
+// Core's Escape stack (escape-stack.ts): one for every rig, as core's is one
+// for the page, so the kit's own fields take the key as core's do.
+const escapes: (() => void)[] = [];
+function pushEscape(handler: () => void): () => void {
+  escapes.push(handler);
+  return () => {
+    const i = escapes.lastIndexOf(handler);
+    if (i >= 0) escapes.splice(i, 1);
+  };
+}
+
+// Core's Layout menu rows as plain elements with core's roles, each marked
+// with the primitive it stands for.
+type MenuKit = Pick<SafelightAPI["components"], "MenuItem" | "MenuLabel" | "MenuSeparator" | "MenuNameField">;
+const menuKit: MenuKit = {
+  MenuItem: ({ checked, title, hint, onClick, children }) =>
+    React.createElement(
+      "button",
+      {
+        type: "button",
+        role: checked === undefined ? "menuitem" : "menuitemcheckbox",
+        "aria-checked": checked,
+        "data-core": "MenuItem",
+        title,
+        onClick,
+      },
+      children,
+      hint != null && React.createElement("span", { "data-hint": "" }, hint),
+    ),
+  MenuLabel: ({ id, children }) => React.createElement("div", { id, role: "presentation", "data-core": "MenuLabel" }, children),
+  MenuSeparator: () => React.createElement("div", { role: "separator", "data-core": "MenuSeparator" }),
+  MenuNameField: function MenuNameField({ placeholder, defaultValue = "", onSubmit, onCancel }) {
+    const [draft, setDraft] = React.useState(defaultValue);
+    return React.createElement("input", {
+      "aria-label": placeholder,
+      "data-core": "MenuNameField",
+      value: draft,
+      onChange: (e: React.ChangeEvent<HTMLInputElement>) => setDraft(e.target.value),
+      onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === "Enter" && draft.trim()) onSubmit(draft.trim());
+        if (e.key === "Escape") onCancel();
+      },
+      onBlur: onCancel,
+    });
+  },
+};
+
 // Core's UI kit as plain elements, enough to find and drive in a test.
-type Kit = Pick<SafelightAPI["ui"], "Button" | "Select" | "TextInput" | "Section" | "Stack" | "Row" | "Card" | "tokens">;
+type Kit = Pick<
+  SafelightAPI["ui"],
+  "Button" | "Select" | "TextInput" | "Section" | "Stack" | "Row" | "Card" | "Text" | "List" | "ListRow" | "tokens"
+>;
 const uiKit: Kit = {
   Button: ({ variant: _v, size: _s, active: _a, full: _f, ...rest }) => React.createElement("button", { type: "button", ...rest }),
   Select: (p) =>
@@ -216,8 +321,113 @@ const uiKit: Kit = {
   Stack: (p) => React.createElement("div", null, p.children),
   Row: (p) => React.createElement("div", null, p.children),
   Card: (p) => React.createElement("div", null, p.children),
-  tokens: { textPrimary: "var(--color-text-primary)", textSecondary: "var(--color-text-secondary)", textMuted: "var(--color-text-muted)", accent: "var(--color-accent)" } as Kit["tokens"],
+  Text: ({ tone, size, truncate, title, children }) =>
+    React.createElement("span", { "data-kit": "Text", "data-tone": tone, "data-size": size, "data-truncate": truncate ? "" : undefined, title }, children),
+  List: ({ ariaLabel, children }) => React.createElement("ol", { "aria-label": ariaLabel, "data-kit": "List" }, children),
+  ListRow: FakeListRow,
+  tokens: { textPrimary: "var(--color-text-primary)", textSecondary: "var(--color-text-secondary)", textMuted: "var(--color-text-muted)", accent: "var(--color-accent)", sliderFill: "var(--color-slider-fill)", rowSelected: "var(--sl-row-selected)" } as Kit["tokens"],
 };
+
+/** Core's ListRow (ui-kit.tsx): the main button, then the actions and the ✕,
+ *  and its own name field, which takes Escape from core's stack. Enter and
+ *  Escape put focus back on the main button, as core's do. */
+function FakeListRow({
+  label,
+  detail,
+  current,
+  selected,
+  onRename,
+  renaming: renamingProp,
+  onRenamingChange,
+  actions,
+  onRemove,
+  removeLabel,
+  leading: _leading,
+  dimmed: _dimmed,
+  visible: _visible,
+  onToggleVisible: _onToggleVisible,
+  ...button
+}: Parameters<SafelightAPI["ui"]["ListRow"]>[0]) {
+  const [own, setOwn] = React.useState(false);
+  const renaming = onRename !== undefined && (renamingProp ?? own);
+  const text = typeof label === "string" ? label : "";
+  const main = React.useRef<HTMLButtonElement>(null);
+  const refocus = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (renaming || !refocus.current) return;
+    refocus.current = false;
+    main.current?.focus();
+  }, [renaming]);
+  const setRenaming = (next: boolean) => {
+    if (renamingProp === undefined) setOwn(next);
+    onRenamingChange?.(next);
+  };
+  const finish = (name: string | null, returnFocus: boolean) => {
+    const trimmed = name?.trim();
+    if (trimmed && trimmed !== text) onRename?.(trimmed);
+    refocus.current = returnFocus;
+    setRenaming(false);
+  };
+  return React.createElement(
+    "li",
+    { "data-kit": "ListRow", "data-current": current ? "" : undefined, "data-selected": selected ? "" : undefined },
+    renaming
+      ? React.createElement(FakeRenameField, { initial: text, onDone: finish })
+      : React.createElement(
+          "button",
+          { type: "button", "data-part": "main", ref: main, ...button },
+          React.createElement("span", { "data-part": "label" }, label),
+          detail != null && React.createElement("span", { "data-part": "detail" }, detail),
+        ),
+    ...(actions ?? []).map((a) =>
+      React.createElement(
+        "button",
+        {
+          key: a.label,
+          type: "button",
+          "data-part": "action",
+          "aria-label": a.icon != null ? a.label : undefined,
+          title: a.title ?? a.label,
+          disabled: a.disabled,
+          onClick: a.onClick,
+        },
+        a.icon ?? a.label,
+      ),
+    ),
+    onRemove &&
+      React.createElement(
+        "button",
+        { type: "button", "data-part": "remove", "aria-label": removeLabel ?? `Remove ${text}`, title: removeLabel, onClick: onRemove },
+        "×",
+      ),
+  );
+}
+
+function FakeRenameField({ initial, onDone }: { initial: string; onDone: (name: string | null, returnFocus: boolean) => void }) {
+  const [name, setName] = React.useState(initial);
+  const done = React.useRef(false);
+  const finish = (keep: boolean, returnFocus: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onDone(keep ? name : null, returnFocus);
+  };
+  const finishRef = React.useRef(finish);
+  finishRef.current = finish;
+  React.useLayoutEffect(() => pushEscape(() => finishRef.current(false, true)), []);
+  return React.createElement("input", {
+    autoFocus: true,
+    value: name,
+    "aria-label": "Name",
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => setName(e.target.value),
+    onBlur: () => finish(true, false),
+    onKeyDown: (e: React.KeyboardEvent<HTMLInputElement>) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish(true, true);
+      }
+    },
+  });
+}
 
 /** Wraps a plain object so reading a member it lacks throws, naming the member. */
 function strict<T extends object>(target: T, path: string): T {

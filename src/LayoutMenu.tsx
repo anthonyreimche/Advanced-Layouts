@@ -1,60 +1,12 @@
 // The Layout menu section: workspaces in the person's order, then the current
 // module's layouts with Update and Revert while the dock differs from the one
-// it shows. The classes are the ones core's own menu items use, so they have
-// CSS and the section reads as part of the menu.
+// it shows. Its rows are Safelight's own menu rows, so the menu's keys reach
+// them and the section reads as part of the menu.
 
 import { React, api } from "./rt";
 import type { Controller } from "./controller";
 import { MANAGER_ID, MENU_ID } from "./ids";
 import { useModuleLabels } from "./modules";
-
-const ITEM =
-  "flex w-full items-center gap-2 px-3 py-1 text-left text-[11px] text-text-secondary hover:bg-surface-3 hover:text-text-primary";
-const LABEL = "px-3 pb-0.5 pt-1.5 text-[9px] uppercase tracking-widest text-text-muted";
-const RULE = "my-1 border-t border-border-subtle";
-
-function Item(props: { checked?: boolean; title?: string; hint?: string; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button type="button" aria-pressed={props.checked} title={props.title} onClick={props.onClick} className={ITEM}>
-      <span aria-hidden="true" className="w-3 text-slider-fill">
-        {props.checked ? "✓" : ""}
-      </span>
-      <span className="truncate">{props.children}</span>
-      {props.hint && (
-        <span className="text-text-muted" style={{ marginLeft: "auto", paddingLeft: 8 }}>
-          {props.hint}
-        </span>
-      )}
-    </button>
-  );
-}
-
-/** A name field in place of a menu item: Enter saves, Escape or leaving it
- *  cancels. */
-function NameField(props: { placeholder: string; onSave: (name: string) => void; onCancel: () => void }) {
-  const [draft, setDraft] = React.useState("");
-  return (
-    <div className="flex items-center gap-1.5 px-3 py-1">
-      <input
-        autoFocus
-        value={draft}
-        placeholder={props.placeholder}
-        aria-label={props.placeholder}
-        spellCheck={false}
-        onChange={(e) => setDraft(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && draft.trim()) props.onSave(draft.trim());
-          if (e.key === "Escape") {
-            e.stopPropagation();
-            props.onCancel();
-          }
-        }}
-        onBlur={props.onCancel}
-        className="min-w-0 flex-1 rounded bg-surface-1 px-1.5 py-0.5 text-[11px] text-text-primary outline-none placeholder:text-text-muted focus:bg-surface-3"
-      />
-    </div>
-  );
-}
 
 export function LayoutMenuSection({ controller: c, close }: { controller: Controller; close: () => void }) {
   c.useRevision();
@@ -63,10 +15,13 @@ export function LayoutMenuSection({ controller: c, close }: { controller: Contro
   const module = api.stores.useUIStore((s) => s.activeModule);
   const labels = useModuleLabels();
   const [naming, setNaming] = React.useState<"workspace" | "module" | null>(null);
+  const { MenuItem, MenuLabel, MenuNameField, MenuSeparator } = api.components;
 
   const moduleIds = Object.keys(labels);
   const label = labels[module] ?? module;
-  const active = c.activeWorkspace();
+  // Safelight's own Custom row is ticked while an edit has Custom picked, so
+  // only a workspace that is itself the pick takes the tick.
+  const picked = api.stores.useLayoutStore((s) => s.activeId);
   const showing = c.showing(module);
   const modified = c.modified(module);
   const layouts = c.state().modules[module] ?? [];
@@ -77,79 +32,90 @@ export function LayoutMenuSection({ controller: c, close }: { controller: Contro
 
   return (
     <div>
-      <div className={LABEL} id={`${MENU_ID}.workspaces`}>Workspaces</div>
+      <MenuLabel id={`${MENU_ID}.workspaces`}>Workspaces</MenuLabel>
       <div role="group" aria-labelledby={`${MENU_ID}.workspaces`}>
         {c.workspaces().map((w) => (
-          <Item
+          <MenuItem
             key={w.id}
-            checked={active === w.id}
+            checked={picked === w.id}
             hint={api.keybindings.getBinding(c.shortcutId(w.id)) || undefined}
-            title={c.workspaceEdited(w.id) ? "Changed since it was picked" : undefined}
+            title={
+              c.workspaceEdited(w.id)
+                ? picked === w.id
+                  ? "Changed since it was picked"
+                  : "Changed since it was picked, so Custom is picked until you update or revert the change"
+                : undefined
+            }
             onClick={run(() => c.applyWorkspace(w.id))}
           >
             {w.name}
             {c.workspaceEdited(w.id) ? " *" : ""}
-          </Item>
+          </MenuItem>
         ))}
       </div>
       {naming === "workspace" ? (
-        <NameField
+        <MenuNameField
           placeholder="Workspace name"
-          onSave={(name) => {
+          onSubmit={(name) => {
             c.saveWorkspaceAs(name, moduleIds);
             close();
           }}
           onCancel={() => setNaming(null)}
         />
       ) : (
-        <Item title="Save every module's arrangement as a new workspace" onClick={() => setNaming("workspace")}>
+        <MenuItem
+          title="Save every module's arrangement as a new workspace. A module that isn't showing one of its layouts gets a new one named after the workspace."
+          onClick={() => setNaming("workspace")}
+        >
           Save workspace as…
-        </Item>
+        </MenuItem>
       )}
 
-      <div className={RULE} />
-      <div className={LABEL} id={`${MENU_ID}.module`}>{label} layouts</div>
+      <MenuSeparator />
+      <MenuLabel id={`${MENU_ID}.module`}>{label} layouts</MenuLabel>
       <div role="group" aria-labelledby={`${MENU_ID}.module`}>
         {layouts.map((l) => (
-          <Item key={l.id} checked={showing?.id === l.id} onClick={run(() => c.applyModuleLayout(module, l.id))}>
+          <MenuItem key={l.id} checked={showing?.id === l.id} onClick={run(() => c.applyModuleLayout(module, l.id))}>
             {l.name}
             {showing?.id === l.id && modified ? " *" : ""}
-          </Item>
+          </MenuItem>
         ))}
       </div>
       {showing && modified && (
         <>
-          <Item
+          <MenuItem
             title={`Save the ${label} panels as they are now into “${showing.name}”, and every workspace using it`}
             onClick={run(() => c.updateModuleLayout(module, showing.id))}
           >
             Update “{showing.name}”
-          </Item>
-          <Item title={`Put the ${label} panels back as “${showing.name}” has them`} onClick={run(() => c.revertModule(module))}>
+          </MenuItem>
+          <MenuItem title={`Put the ${label} panels back as “${showing.name}” has them`} onClick={run(() => c.revertModule(module))}>
             Revert to “{showing.name}”
-          </Item>
+          </MenuItem>
         </>
       )}
       {naming === "module" ? (
-        <NameField
+        <MenuNameField
           placeholder={`${label} layout name`}
-          onSave={(name) => {
+          onSubmit={(name) => {
             c.saveModuleLayoutAs(module, name);
             close();
           }}
           onCancel={() => setNaming(null)}
         />
       ) : (
-        <Item onClick={() => setNaming("module")}>Save current {label} layout as…</Item>
+        <MenuItem title={`Save the ${label} panels as they are now as a new ${label} layout`} onClick={() => setNaming("module")}>
+          Save layout as…
+        </MenuItem>
       )}
 
-      <div className={RULE} />
-      <Item
+      <MenuSeparator />
+      <MenuItem
         title="Rename, reorder, export and import layouts and workspaces"
         onClick={run(() => api.windows.open(MANAGER_ID))}
       >
         Manage layouts…
-      </Item>
+      </MenuItem>
     </div>
   );
 }

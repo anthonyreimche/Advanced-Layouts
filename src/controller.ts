@@ -213,7 +213,13 @@ export function createController(api: SafelightAPI) {
     });
     const order = s.order.filter((o) => o !== copy);
     order.splice(order.indexOf(id) + 1, 0, copy);
-    persist({ ...s, parts: { ...s.parts, [copy]: { ...s.parts[id] } }, order });
+    const unlinked = s.unlinked?.[id];
+    persist({
+      ...s,
+      parts: { ...s.parts, [copy]: { ...s.parts[id] } },
+      unlinked: { ...s.unlinked, ...(unlinked ? { [copy]: [...unlinked] } : {}) },
+      order,
+    });
     syncShortcuts();
     return copy;
   }
@@ -313,17 +319,25 @@ export function createController(api: SafelightAPI) {
     return added.id;
   }
 
-  /** Workspaces built from it keep their arrangement. */
+  /** Workspaces built from it keep their arrangement, no longer linked to
+   *  any module layout. */
   function deleteModuleLayout(module: string, id: string) {
     const s = state();
-    const parts = Object.fromEntries(
-      Object.entries(s.parts).map(([w, own]) => {
-        const rest = { ...own };
-        if (rest[module] === id) delete rest[module];
-        return [w, rest];
-      }),
-    );
-    persist({ ...s, modules: { ...s.modules, [module]: s.modules[module].filter((l) => l.id !== id) }, parts });
+    const parts = { ...s.parts };
+    const unlinked = { ...s.unlinked };
+    for (const [w, own] of Object.entries(s.parts)) {
+      if (own[module] !== id) continue;
+      const rest = { ...own };
+      delete rest[module];
+      parts[w] = rest;
+      unlinked[w] = [...(unlinked[w] ?? []).filter((m) => m !== module), module];
+    }
+    persist({
+      ...s,
+      modules: { ...s.modules, [module]: (s.modules[module] ?? []).filter((l) => l.id !== id) },
+      parts,
+      unlinked,
+    });
     if (basis.get(module)?.id === id) basis.delete(module);
   }
 
@@ -386,7 +400,12 @@ export function createController(api: SafelightAPI) {
     let next = result.state;
     for (const create of result.creates) {
       const id = api.layouts.saved.save({ name: create.name, modules: create.modules });
-      next = { ...next, parts: { ...next.parts, [id]: create.parts }, order: [...next.order, id] };
+      next = {
+        ...next,
+        parts: { ...next.parts, [id]: create.parts },
+        unlinked: { ...next.unlinked, ...(create.unlinked.length ? { [id]: create.unlinked } : {}) },
+        order: [...next.order, id],
+      };
     }
     persist(next);
     syncShortcuts();

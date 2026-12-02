@@ -2,7 +2,8 @@
 var e = {
 	modules: {},
 	parts: {},
-	order: []
+	order: [],
+	unlinked: {}
 }, t = (e) => typeof e == "object" && !!e && !Array.isArray(e), n = (e) => typeof e == "number" && Number.isFinite(e) ? Math.round(e) : null;
 function r(e) {
 	let t = Object.entries(e.floating ?? {}).map(([e, t]) => [
@@ -25,15 +26,32 @@ function r(e) {
 function i(e, t) {
 	return JSON.stringify(r(e)) === JSON.stringify(r(t));
 }
-function a(e, t) {
+var a = /^(.*\S) (\d{1,3})$/;
+function o(e) {
+	let t = a.exec(e);
+	return t ? {
+		base: t[1],
+		first: Number(t[2]) + 1
+	} : {
+		base: e,
+		first: 2
+	};
+}
+function s(e, t) {
 	let n = new Set(t);
 	if (!n.has(e)) return e;
-	for (let t = 2;; t++) if (!n.has(`${e} ${t}`)) return `${e} ${t}`;
+	let { base: r, first: i } = o(e);
+	for (let e = i;; e++) if (!n.has(`${r} ${e}`)) return `${r} ${e}`;
 }
-function o(e, t, n, r, i) {
-	let o = e.modules[t] ?? [], s = {
+function c(e, t) {
+	if (e === t) return !0;
+	let { base: n, first: r } = o(t), i = e.startsWith(`${n} `) ? e.slice(n.length + 1) : "";
+	return /^[1-9]\d*$/.test(i) && Number(i) >= r;
+}
+function l(e, t, n, r, i) {
+	let a = e.modules[t] ?? [], o = {
 		id: i,
-		name: a(n, o.map((e) => e.name)),
+		name: s(n, a.map((e) => e.name)),
 		def: r
 	};
 	return {
@@ -41,43 +59,49 @@ function o(e, t, n, r, i) {
 			...e,
 			modules: {
 				...e.modules,
-				[t]: [...o, s]
+				[t]: [...a, o]
 			}
 		},
 		id: i
 	};
 }
-function s(e, t, n = (e, t) => `${e}:${t}`) {
-	let r = new Map(t.map((e) => [e.id, e])), o = [...e.order.filter((e) => r.has(e)), ...t.map((e) => e.id).filter((t) => !e.order.includes(t))], s = { ...e.modules }, c = {};
-	for (let t of o) {
-		let o = r.get(t), l = {};
-		for (let [r, c] of Object.entries(o.modules)) {
+function u(e, t, n = (e, t) => `${e}:${t}`) {
+	let r = new Map(t.map((e) => [e.id, e])), a = [...e.order.filter((e) => r.has(e)), ...t.map((e) => e.id).filter((t) => !e.order.includes(t))], o = { ...e.modules }, c = {}, l = {};
+	for (let t of a) {
+		let a = r.get(t), u = {}, d = [];
+		for (let [r, c] of Object.entries(a.modules)) {
 			if (!c) continue;
-			let u = s[r] ?? [], d = u.find((n) => n.id === e.parts[t]?.[r]) ?? u.find((e) => i(e.def, c));
-			if (d) {
-				l[r] = d.id;
+			let l = o[r] ?? [], f = l.find((n) => n.id === e.parts[t]?.[r]);
+			if (!f && e.unlinked?.[t]?.includes(r)) {
+				d.push(r);
 				continue;
 			}
-			let f = {
+			let p = f ?? l.find((e) => i(e.def, c));
+			if (p) {
+				u[r] = p.id;
+				continue;
+			}
+			let m = {
 				id: n(t, r),
-				name: a(o.name, u.map((e) => e.name)),
+				name: s(a.name, l.map((e) => e.name)),
 				def: c
 			};
-			s[r] = [...u, f], l[r] = f.id;
+			o[r] = [...l, m], u[r] = m.id;
 		}
-		c[t] = l;
+		c[t] = u, d.length && (l[t] = d);
 	}
 	return { state: {
-		modules: s,
+		modules: o,
 		parts: c,
-		order: o
+		order: a,
+		unlinked: l
 	} };
 }
-function c(e, t, n) {
+function d(e, t, n) {
 	let r = t.modules[n], a = e.modules[n]?.find((r) => r.id === e.parts[t.id]?.[n]);
 	return !!r && !!a && !i(r, a.def);
 }
-function l(e, t) {
+function f(e, t) {
 	let n = {};
 	for (let [r, i] of Object.entries(t)) {
 		let t = e.modules[r]?.find((e) => e.id === i)?.def;
@@ -85,31 +109,35 @@ function l(e, t) {
 	}
 	return n;
 }
-var u = "safelight-layouts";
-function d(e, t) {
-	let n = new Map(t.map((e) => [e.id, e.name]));
+var p = "safelight-layouts";
+function m(e, t) {
+	let n = new Map(t.map((e) => [e.id, e]));
 	return {
-		format: u,
+		format: p,
 		version: 1,
 		moduleLayouts: Object.fromEntries(Object.entries(e.modules).map(([e, t]) => [e, t.map(({ name: e, def: t }) => ({
 			name: e,
 			def: t
 		}))])),
-		workspaces: e.order.filter((e) => n.has(e)).map((t) => ({
-			name: n.get(t),
-			parts: Object.fromEntries(Object.entries(e.parts[t] ?? {}).flatMap(([t, n]) => {
-				let r = e.modules[t]?.find((e) => e.id === n)?.name;
-				return r ? [[t, r]] : [];
-			}))
-		}))
+		workspaces: e.order.flatMap((t) => {
+			let r = n.get(t);
+			return r ? [{
+				name: r.name,
+				parts: Object.fromEntries(Object.entries(e.parts[t] ?? {}).flatMap(([t, n]) => {
+					let r = e.modules[t]?.find((e) => e.id === n)?.name;
+					return r ? [[t, r]] : [];
+				})),
+				modules: Object.fromEntries(Object.entries(r.modules).flatMap(([e, t]) => t ? [[e, t]] : []))
+			}] : [];
+		})
 	};
 }
-var f = (e) => e === "left" || e === "right" || e === "bottom";
-function p(e) {
+var h = (e) => e === "left" || e === "right" || e === "bottom";
+function g(e) {
 	if (!t(e) || !Array.isArray(e.rails)) return null;
 	let n = [];
 	for (let r of e.rails) {
-		if (!t(r) || !f(r.side) || !Array.isArray(r.panels)) return null;
+		if (!t(r) || !h(r.side) || !Array.isArray(r.panels)) return null;
 		n.push({
 			side: r.side,
 			...typeof r.width == "number" ? { width: r.width } : {},
@@ -137,62 +165,81 @@ function p(e) {
 	}
 	return r;
 }
-function m(e, n, r, i) {
-	if (!t(e) || e.format !== u || e.version !== 1) throw Error("This isn't a Safelight layouts file.");
-	let s = n, c = /* @__PURE__ */ new Map(), d = (e, t) => `${e}\n${t}`;
-	for (let [n, r] of Object.entries(t(e.moduleLayouts) ? e.moduleLayouts : {})) if (Array.isArray(r)) for (let e of r) {
-		let r = t(e) ? p(e.def) : null;
-		if (!r || typeof e.name != "string" || !e.name.trim()) continue;
-		let a = o(s, n, e.name.trim(), r, i());
-		s = a.state, c.has(d(n, e.name.trim())) || c.set(d(n, e.name.trim()), a.id);
+function _(e, t) {
+	let n = (e) => Object.keys(e).filter((t) => e[t]).sort(), r = n(e);
+	return JSON.stringify(r) === JSON.stringify(n(t)) && r.every((n) => i(e[n], t[n]));
+}
+function v(e, n, r, a) {
+	if (!t(e) || e.format !== p || e.version !== 1) throw Error("This isn't a Safelight layouts file.");
+	let o = n, u = /* @__PURE__ */ new Map(), d = (e, t) => `${e}\n${t}`;
+	for (let [r, s] of Object.entries(t(e.moduleLayouts) ? e.moduleLayouts : {})) if (Array.isArray(s)) for (let e of s) {
+		let s = t(e) ? g(e.def) : null;
+		if (!s || typeof e.name != "string" || !e.name.trim()) continue;
+		let f = e.name.trim(), p = (o.modules[r]?.find((e) => e.name === f && i(e.def, s)) ?? n.modules[r]?.find((e) => c(e.name, f) && i(e.def, s)))?.id;
+		if (!p) {
+			let e = l(o, r, f, s, a());
+			o = e.state, p = e.id;
+		}
+		u.has(d(r, f)) || u.set(d(r, f), p);
 	}
-	let f = [], m = r.map((e) => e.name);
+	let m = [], h = [...r];
 	for (let n of Array.isArray(e.workspaces) ? e.workspaces : []) {
 		if (!t(n) || typeof n.name != "string" || !n.name.trim()) continue;
 		let e = {};
 		for (let [r, i] of Object.entries(t(n.parts) ? n.parts : {})) {
-			let t = typeof i == "string" ? c.get(d(r, i)) : void 0;
+			let t = typeof i == "string" ? u.get(d(r, i)) : void 0;
 			t && (e[r] = t);
 		}
-		let r = a(n.name.trim(), m);
-		m.push(r), f.push({
-			name: r,
-			modules: l(s, e),
-			parts: e
+		let i = f(o, e);
+		for (let [e, r] of Object.entries(t(n.modules) ? n.modules : {})) {
+			let t = g(r);
+			t && (i[e] = t);
+		}
+		let a = n.name.trim(), l = (e) => _(e.modules, i);
+		if (h.some((e) => e.name === a && l(e)) || r.some((e) => c(e.name, a) && l(e))) continue;
+		let p = s(a, h.map((e) => e.name));
+		h.push({
+			name: p,
+			modules: i
+		}), m.push({
+			name: p,
+			modules: i,
+			parts: e,
+			unlinked: Object.keys(i).filter((t) => !e[t])
 		});
 	}
 	return {
-		state: s,
-		creates: f
+		state: o,
+		creates: m
 	};
 }
 //#endregion
 //#region src/controller.ts
-var h = "layouts", g = "custom";
-function _(t) {
-	let n = t.stores.create()(() => ({ n: 0 })), r = () => n.setState((e) => ({ n: e.n + 1 })), l = /* @__PURE__ */ new Map(), u = /* @__PURE__ */ new Set(), f = 0, p = () => `${Date.now().toString(36)}-${(++f).toString(36)}`, _ = () => t.layouts.saved.list(), y = () => t.settings.get(h, e), b = () => s(y(), _()).state, x = (e) => {
-		t.settings.set(h, e), r();
-	}, S = () => t.stores.useLayoutStore.getState(), C = () => t.stores.useUIStore.getState().activeModule, w = (e) => _().find((t) => t.id === e), T = (e, t, n) => e.modules[t]?.find((e) => e.id === n);
+var y = "layouts", b = "custom";
+function x(t) {
+	let n = t.stores.create()(() => ({ n: 0 })), r = () => n.setState((e) => ({ n: e.n + 1 })), a = /* @__PURE__ */ new Map(), o = /* @__PURE__ */ new Set(), c = 0, f = () => `${Date.now().toString(36)}-${(++c).toString(36)}`, p = () => t.layouts.saved.list(), h = () => t.settings.get(y, e), g = () => u(h(), p()).state, _ = (e) => {
+		t.settings.set(y, e), r();
+	}, x = () => t.stores.useLayoutStore.getState(), C = () => t.stores.useUIStore.getState().activeModule, w = (e) => p().find((t) => t.id === e), T = (e, t, n) => e.modules[t]?.find((e) => e.id === n);
 	function E(e, t) {
-		let { activeId: n, editedFrom: r } = S();
-		l.set(e, {
+		let { activeId: n, editedFrom: r } = x();
+		a.set(e, {
 			id: t,
 			activeId: n,
 			editedFrom: r
 		});
 	}
 	function D() {
-		let { activeId: e, editedFrom: t } = S();
-		return w(e) ? e : e === g && t && w(t) ? t : null;
+		let { activeId: e, editedFrom: t } = x();
+		return w(e) ? e : e === b && t && w(t) ? t : null;
 	}
 	function O(e) {
-		let t = b(), n = l.get(e), { activeId: r, editedFrom: i } = S();
+		let t = g(), n = a.get(e), { activeId: r, editedFrom: i } = x();
 		if (n && n.activeId === r && n.editedFrom === i) {
 			let r = T(t, e, n.id);
 			if (r) return r;
 		}
-		let a = D(), o = a ? t.parts[a]?.[e] : void 0;
-		return o && T(t, e, o) || null;
+		let o = D(), s = o ? t.parts[o]?.[e] : void 0;
+		return s && T(t, e, s) || null;
 	}
 	function k(e) {
 		let n = O(e);
@@ -203,36 +250,36 @@ function _(t) {
 	}
 	function A(e) {
 		if (D() !== e) return !1;
-		if (S().editedFrom === e) return !0;
-		let t = w(e), n = b();
-		return !!t && Object.keys(t.modules).some((e) => c(n, t, e));
+		if (x().editedFrom === e) return !0;
+		let t = w(e), n = g();
+		return !!t && Object.keys(t.modules).some((e) => d(n, t, e));
 	}
 	function j() {
-		let e = new Map(_().map((e) => [e.id, e]));
-		return b().order.flatMap((t) => e.get(t) ?? []);
+		let e = new Map(p().map((e) => [e.id, e]));
+		return g().order.flatMap((t) => e.get(t) ?? []);
 	}
 	function M(e, n, r) {
-		let a = e, s = {}, c = {};
+		let a = e, o = {}, s = {};
 		for (let e of n) {
 			let n = t.layouts.capture(e);
 			if (!n) continue;
-			s[e] = n;
-			let l = O(e), u = (l && i(l.def, n) ? l : null) ?? a.modules[e]?.find((e) => i(e.def, n));
-			if (u) c[e] = u.id;
+			o[e] = n;
+			let c = O(e), u = (c && i(c.def, n) ? c : null) ?? a.modules[e]?.find((e) => i(e.def, n));
+			if (u) s[e] = u.id;
 			else {
-				let t = o(a, e, r, n, p());
-				a = t.state, c[e] = t.id;
+				let t = l(a, e, r, n, f());
+				a = t.state, s[e] = t.id;
 			}
 		}
 		return {
 			state: a,
-			defs: s,
-			parts: c
+			defs: o,
+			parts: s
 		};
 	}
 	function N() {
-		let { activeId: e, editedFrom: n } = S();
-		if (e !== g || !n) return;
+		let { activeId: e, editedFrom: n } = x();
+		if (e !== b || !n) return;
 		let r = w(n);
 		r && Object.entries(r.modules).every(([e, n]) => {
 			let r = t.layouts.capture(e);
@@ -240,26 +287,26 @@ function _(t) {
 		}) && t.layouts.apply(n);
 	}
 	function P(e) {
-		l.clear(), t.layouts.apply(e), r();
+		a.clear(), t.layouts.apply(e), r();
 	}
 	function F(e, n) {
-		let r = a(e.trim() || "Workspace", _().map((e) => e.name)), i = M(b(), n, r), o = t.layouts.saved.save({
+		let r = s(e.trim() || "Workspace", p().map((e) => e.name)), i = M(g(), n, r), a = t.layouts.saved.save({
 			name: r,
 			modules: i.defs
 		});
-		return x({
+		return _({
 			...i.state,
 			parts: {
 				...i.state.parts,
-				[o]: i.parts
+				[a]: i.parts
 			},
-			order: [...i.state.order.filter((e) => e !== o), o]
-		}), P(o), Q(), o;
+			order: [...i.state.order.filter((e) => e !== a), a]
+		}), P(a), Q(), a;
 	}
 	function I(e, n) {
 		let r = w(e);
 		if (!r) return;
-		let i = M(b(), n, r.name);
+		let i = M(g(), n, r.name);
 		t.layouts.saved.save({
 			id: e,
 			name: r.name,
@@ -267,7 +314,7 @@ function _(t) {
 				...r.modules,
 				...i.defs
 			}
-		}), x({
+		}), _({
 			...i.state,
 			parts: {
 				...i.state.parts,
@@ -276,17 +323,17 @@ function _(t) {
 					...i.parts
 				}
 			}
-		}), S().editedFrom === e && P(e);
+		}), x().editedFrom === e && P(e);
 	}
 	function L(e, n, r) {
-		let i = w(e), a = b();
+		let i = w(e), a = g();
 		if (!i) return;
 		let o = { ...i.modules }, s = { ...a.parts[e] }, c = r === null ? void 0 : T(a, n, r);
 		c ? (o[n] = c.def, s[n] = c.id) : (delete o[n], delete s[n]), t.layouts.saved.save({
 			id: e,
 			name: i.name,
 			modules: o
-		}), x({
+		}), _({
 			...a,
 			parts: {
 				...a.parts,
@@ -297,58 +344,64 @@ function _(t) {
 	function R(e, n) {
 		let i = w(e);
 		if (!i || !n.trim()) return;
-		let o = _().filter((t) => t.id !== e).map((e) => e.name);
+		let a = p().filter((t) => t.id !== e).map((e) => e.name);
 		t.layouts.saved.save({
 			id: e,
-			name: a(n.trim(), o),
+			name: s(n.trim(), a),
 			modules: i.modules
 		}), Q(), r();
 	}
 	function z(e) {
 		let n = w(e);
 		if (!n) return e;
-		let r = b(), i = t.layouts.saved.save({
-			name: a(n.name, _().map((e) => e.name)),
+		let r = g(), i = t.layouts.saved.save({
+			name: s(n.name, p().map((e) => e.name)),
 			modules: n.modules
-		}), o = r.order.filter((e) => e !== i);
-		return o.splice(o.indexOf(e) + 1, 0, i), x({
+		}), a = r.order.filter((e) => e !== i);
+		a.splice(a.indexOf(e) + 1, 0, i);
+		let o = r.unlinked?.[e];
+		return _({
 			...r,
 			parts: {
 				...r.parts,
 				[i]: { ...r.parts[e] }
 			},
-			order: o
+			unlinked: {
+				...r.unlinked,
+				...o ? { [i]: [...o] } : {}
+			},
+			order: a
 		}), Q(), i;
 	}
 	function B(e) {
-		let n = b();
+		let n = g();
 		t.layouts.saved.remove(e);
 		let r = { ...n.parts };
-		delete r[e], x({
+		delete r[e], _({
 			...n,
 			parts: r,
 			order: n.order.filter((t) => t !== e)
 		}), Q();
 	}
 	function V(e, t) {
-		let n = b();
-		x({
+		let n = g();
+		_({
 			...n,
-			order: v(n.order, e, t)
+			order: S(n.order, e, t)
 		});
 	}
 	function H(e, n) {
 		let i = t.layouts.capture(e);
 		if (!i) throw Error(`There is no "${e}" module.`);
-		let a = o(b(), e, n.trim() || "Layout", i, p());
-		return x(a.state), E(e, a.id), r(), a.id;
+		let a = l(g(), e, n.trim() || "Layout", i, f());
+		return _(a.state), E(e, a.id), r(), a.id;
 	}
 	function U(e, n) {
-		let i = b(), a = T(i, e, n);
+		let i = g(), a = T(i, e, n);
 		if (!a || e !== C()) return;
 		t.layouts.show(a.def);
-		let { activeId: o } = S();
-		w(o) && x({
+		let { activeId: o } = x();
+		w(o) && _({
 			...i,
 			parts: {
 				...i.parts,
@@ -360,19 +413,19 @@ function _(t) {
 		}), E(e, n), r();
 	}
 	function W(e, n) {
-		let i = t.layouts.capture(e), a = b();
-		if (!i || !T(a, e, n)) return;
-		let o = {
-			...a,
+		let i = t.layouts.capture(e), o = g();
+		if (!i || !T(o, e, n)) return;
+		let s = {
+			...o,
 			modules: {
-				...a.modules,
-				[e]: a.modules[e].map((e) => e.id === n ? {
+				...o.modules,
+				[e]: o.modules[e].map((e) => e.id === n ? {
 					...e,
 					def: i
 				} : e)
 			}
 		};
-		for (let r of j()) o.parts[r.id]?.[e] === n && t.layouts.saved.save({
+		for (let r of j()) s.parts[r.id]?.[e] === n && t.layouts.saved.save({
 			id: r.id,
 			name: r.name,
 			modules: {
@@ -380,36 +433,36 @@ function _(t) {
 				[e]: i
 			}
 		});
-		x(o);
-		let s = l.get(e);
-		N(), s?.id === n && E(e, n), r();
+		_(s);
+		let c = a.get(e);
+		N(), c?.id === n && E(e, n), r();
 	}
 	function G(e) {
 		let n = O(e);
 		if (!n || e !== C()) return;
-		let i = l.get(e), a = D(), { activeId: o, editedFrom: s } = S();
-		a && o === g && s === a && t.layouts.apply(a), t.layouts.shows(n.def) || t.layouts.show(n.def), i?.id === n.id && E(e, n.id), r();
+		let i = a.get(e), o = D(), { activeId: s, editedFrom: c } = x();
+		o && s === b && c === o && t.layouts.apply(o), t.layouts.shows(n.def) || t.layouts.show(n.def), i?.id === n.id && E(e, n.id), r();
 	}
 	function K(e, t, n) {
-		let r = b();
+		let r = g();
 		if (!n.trim() || !T(r, e, t)) return;
-		let i = r.modules[e].filter((e) => e.id !== t).map((e) => e.name), o = a(n.trim(), i);
-		x({
+		let i = r.modules[e].filter((e) => e.id !== t).map((e) => e.name), a = s(n.trim(), i);
+		_({
 			...r,
 			modules: {
 				...r.modules,
 				[e]: r.modules[e].map((e) => e.id === t ? {
 					...e,
-					name: o
+					name: a
 				} : e)
 			}
 		});
 	}
 	function q(e, t) {
-		let n = b(), r = T(n, e, t);
+		let n = g(), r = T(n, e, t);
 		if (!r) return t;
-		let i = o(n, e, r.name, r.def, p()), a = i.state.modules[e].filter((e) => e.id !== i.id);
-		return a.splice(a.findIndex((e) => e.id === t) + 1, 0, i.state.modules[e].at(-1)), x({
+		let i = l(n, e, r.name, r.def, f()), a = i.state.modules[e].filter((e) => e.id !== i.id);
+		return a.splice(a.findIndex((e) => e.id === t) + 1, 0, i.state.modules[e].at(-1)), _({
 			...i.state,
 			modules: {
 				...i.state.modules,
@@ -418,22 +471,25 @@ function _(t) {
 		}), i.id;
 	}
 	function J(e, t) {
-		let n = b(), r = Object.fromEntries(Object.entries(n.parts).map(([n, r]) => {
-			let i = { ...r };
-			return i[e] === t && delete i[e], [n, i];
-		}));
-		x({
+		let n = g(), r = { ...n.parts }, i = { ...n.unlinked };
+		for (let [a, o] of Object.entries(n.parts)) {
+			if (o[e] !== t) continue;
+			let n = { ...o };
+			delete n[e], r[a] = n, i[a] = [...(i[a] ?? []).filter((t) => t !== e), e];
+		}
+		_({
 			...n,
 			modules: {
 				...n.modules,
-				[e]: n.modules[e].filter((e) => e.id !== t)
+				[e]: (n.modules[e] ?? []).filter((e) => e.id !== t)
 			},
-			parts: r
-		}), l.get(e)?.id === t && l.delete(e);
+			parts: r,
+			unlinked: i
+		}), a.get(e)?.id === t && a.delete(e);
 	}
 	function Y(e, t, n) {
-		let r = b(), i = r.modules[e] ?? [], a = v(i.map((e) => e.id), t, n);
-		x({
+		let r = g(), i = r.modules[e] ?? [], a = S(i.map((e) => e.id), t, n);
+		_({
 			...r,
 			modules: {
 				...r.modules,
@@ -442,7 +498,7 @@ function _(t) {
 		});
 	}
 	function X(e, t) {
-		let n = b();
+		let n = g();
 		return j().filter((r) => n.parts[r.id]?.[e] === t);
 	}
 	let Z = (e) => `${t.extensionId}.workspace.${e}`;
@@ -456,12 +512,12 @@ function _(t) {
 				category: "General",
 				defaultCombo: "",
 				handler: () => P(n.id)
-			}), u.add(r);
+			}), o.add(r);
 		}
-		for (let n of u) e.has(n) || (t.unregisterKeybinding(n), u.delete(n));
+		for (let n of o) e.has(n) || (t.unregisterKeybinding(n), o.delete(n));
 	}
 	function ee() {
-		return JSON.stringify(d(b(), j()), null, 2);
+		return JSON.stringify(m(g(), j()), null, 2);
 	}
 	function te(e) {
 		let n;
@@ -470,7 +526,7 @@ function _(t) {
 		} catch {
 			throw Error("This isn't a Safelight layouts file.");
 		}
-		let r = b(), i = m(n, r, _(), p), a = i.state;
+		let r = g(), i = v(n, r, p(), f), a = i.state;
 		for (let e of i.creates) {
 			let n = t.layouts.saved.save({
 				name: e.name,
@@ -482,24 +538,28 @@ function _(t) {
 					...a.parts,
 					[n]: e.parts
 				},
+				unlinked: {
+					...a.unlinked,
+					...e.unlinked.length ? { [n]: e.unlinked } : {}
+				},
 				order: [...a.order, n]
 			};
 		}
-		x(a), Q();
+		_(a), Q();
 		let o = (e) => Object.values(e.modules).reduce((e, t) => e + t.length, 0);
 		return {
 			workspaces: i.creates.length,
 			moduleLayouts: o(a) - o(r)
 		};
 	}
-	let $ = b();
-	return JSON.stringify($) !== JSON.stringify(y()) && t.settings.set(h, $), t.settings.onChange((e) => {
-		e === h && r();
+	let $ = g();
+	return JSON.stringify($) !== JSON.stringify(h()) && t.settings.set(y, $), t.settings.onChange((e) => {
+		e === y && r();
 	}), t.layouts.saved.onChange(() => {
 		Q(), r();
 	}), {
 		useRevision: () => n((e) => e.n),
-		state: b,
+		state: g,
 		workspaces: j,
 		activeWorkspace: D,
 		workspaceEdited: A,
@@ -529,7 +589,7 @@ function _(t) {
 		importText: te
 	};
 }
-function v(e, t, n) {
+function S(e, t, n) {
 	let r = e.indexOf(t);
 	if (r < 0) return [...e];
 	let i = Math.max(0, Math.min(e.length - 1, r + n)), a = e.filter((e) => e !== t);
@@ -537,163 +597,131 @@ function v(e, t, n) {
 }
 //#endregion
 //#region src/ids.ts
-var y = "advanced-layouts", b = `${y}.menu`, x = `${y}.manager`, S, C;
-function w(e) {
-	C = e, S = e.react;
+var C = "advanced-layouts", w = `${C}.menu`, T = `${C}.manager`, E, D;
+function O(e) {
+	D = e, E = e.react;
 }
 //#endregion
 //#region src/modules.ts
-function T() {
-	let e = C.registry.use((e) => e.modules);
-	return S.useMemo(() => Object.fromEntries(Object.values(e).sort((e, t) => D(e) - D(t)).map((e) => [e.id, e.label])), [e]);
+function k() {
+	let e = D.registry.use((e) => e.modules);
+	return E.useMemo(() => Object.fromEntries(Object.values(e).sort((e, t) => j(e) - j(t)).map((e) => [e.id, e.label])), [e]);
 }
-var E = ["library", "develop"];
-function D(e) {
-	let t = E.indexOf(e.id);
-	return t >= 0 ? t - E.length : e.order ?? 100;
+var A = ["library", "develop"];
+function j(e) {
+	let t = A.indexOf(e.id);
+	return t >= 0 ? t - A.length : e.order ?? 100;
 }
 //#endregion
 //#region src/LayoutMenu.tsx
-var O = "flex w-full items-center gap-2 px-3 py-1 text-left text-[11px] text-text-secondary hover:bg-surface-3 hover:text-text-primary", k = "px-3 pb-0.5 pt-1.5 text-[9px] uppercase tracking-widest text-text-muted", A = "my-1 border-t border-border-subtle";
-function j(e) {
-	return /* @__PURE__ */ S.createElement("button", {
-		type: "button",
-		"aria-pressed": e.checked,
-		title: e.title,
-		onClick: e.onClick,
-		className: O
-	}, /* @__PURE__ */ S.createElement("span", {
-		"aria-hidden": "true",
-		className: "w-3 text-slider-fill"
-	}, e.checked ? "✓" : ""), /* @__PURE__ */ S.createElement("span", { className: "truncate" }, e.children), e.hint && /* @__PURE__ */ S.createElement("span", {
-		className: "text-text-muted",
-		style: {
-			marginLeft: "auto",
-			paddingLeft: 8
-		}
-	}, e.hint));
-}
-function M(e) {
-	let [t, n] = S.useState("");
-	return /* @__PURE__ */ S.createElement("div", { className: "flex items-center gap-1.5 px-3 py-1" }, /* @__PURE__ */ S.createElement("input", {
-		autoFocus: !0,
-		value: t,
-		placeholder: e.placeholder,
-		"aria-label": e.placeholder,
-		spellCheck: !1,
-		onChange: (e) => n(e.target.value),
-		onKeyDown: (n) => {
-			n.key === "Enter" && t.trim() && e.onSave(t.trim()), n.key === "Escape" && (n.stopPropagation(), e.onCancel());
-		},
-		onBlur: e.onCancel,
-		className: "min-w-0 flex-1 rounded bg-surface-1 px-1.5 py-0.5 text-[11px] text-text-primary outline-none placeholder:text-text-muted focus:bg-surface-3"
-	}));
-}
-function N({ controller: e, close: t }) {
-	e.useRevision(), C.layouts.saved.use(), C.stores.useLayoutStore((e) => `${e.activeId}\n${e.editedFrom ?? ""}`);
-	let n = C.stores.useUIStore((e) => e.activeModule), r = T(), [i, a] = S.useState(null), o = Object.keys(r), s = r[n] ?? n, c = e.activeWorkspace(), l = e.showing(n), u = e.modified(n), d = e.state().modules[n] ?? [], f = (e) => () => {
+function M({ controller: e, close: t }) {
+	e.useRevision(), D.layouts.saved.use(), D.stores.useLayoutStore((e) => `${e.activeId}\n${e.editedFrom ?? ""}`);
+	let n = D.stores.useUIStore((e) => e.activeModule), r = k(), [i, a] = E.useState(null), { MenuItem: o, MenuLabel: s, MenuNameField: c, MenuSeparator: l } = D.components, u = Object.keys(r), d = r[n] ?? n, f = D.stores.useLayoutStore((e) => e.activeId), p = e.showing(n), m = e.modified(n), h = e.state().modules[n] ?? [], g = (e) => () => {
 		e(), t();
 	};
-	return /* @__PURE__ */ S.createElement("div", null, /* @__PURE__ */ S.createElement("div", {
-		className: k,
-		id: `${b}.workspaces`
-	}, "Workspaces"), /* @__PURE__ */ S.createElement("div", {
+	return /* @__PURE__ */ E.createElement("div", null, /* @__PURE__ */ E.createElement(s, { id: `${w}.workspaces` }, "Workspaces"), /* @__PURE__ */ E.createElement("div", {
 		role: "group",
-		"aria-labelledby": `${b}.workspaces`
-	}, e.workspaces().map((t) => /* @__PURE__ */ S.createElement(j, {
+		"aria-labelledby": `${w}.workspaces`
+	}, e.workspaces().map((t) => /* @__PURE__ */ E.createElement(o, {
 		key: t.id,
-		checked: c === t.id,
-		hint: C.keybindings.getBinding(e.shortcutId(t.id)) || void 0,
-		title: e.workspaceEdited(t.id) ? "Changed since it was picked" : void 0,
-		onClick: f(() => e.applyWorkspace(t.id))
-	}, t.name, e.workspaceEdited(t.id) ? " *" : ""))), i === "workspace" ? /* @__PURE__ */ S.createElement(M, {
+		checked: f === t.id,
+		hint: D.keybindings.getBinding(e.shortcutId(t.id)) || void 0,
+		title: e.workspaceEdited(t.id) ? f === t.id ? "Changed since it was picked" : "Changed since it was picked, so Custom is picked until you update or revert the change" : void 0,
+		onClick: g(() => e.applyWorkspace(t.id))
+	}, t.name, e.workspaceEdited(t.id) ? " *" : ""))), i === "workspace" ? /* @__PURE__ */ E.createElement(c, {
 		placeholder: "Workspace name",
-		onSave: (n) => {
-			e.saveWorkspaceAs(n, o), t();
+		onSubmit: (n) => {
+			e.saveWorkspaceAs(n, u), t();
 		},
 		onCancel: () => a(null)
-	}) : /* @__PURE__ */ S.createElement(j, {
-		title: "Save every module's arrangement as a new workspace",
+	}) : /* @__PURE__ */ E.createElement(o, {
+		title: "Save every module's arrangement as a new workspace. A module that isn't showing one of its layouts gets a new one named after the workspace.",
 		onClick: () => a("workspace")
-	}, "Save workspace as…"), /* @__PURE__ */ S.createElement("div", { className: A }), /* @__PURE__ */ S.createElement("div", {
-		className: k,
-		id: `${b}.module`
-	}, s, " layouts"), /* @__PURE__ */ S.createElement("div", {
+	}, "Save workspace as…"), /* @__PURE__ */ E.createElement(l, null), /* @__PURE__ */ E.createElement(s, { id: `${w}.module` }, d, " layouts"), /* @__PURE__ */ E.createElement("div", {
 		role: "group",
-		"aria-labelledby": `${b}.module`
-	}, d.map((t) => /* @__PURE__ */ S.createElement(j, {
+		"aria-labelledby": `${w}.module`
+	}, h.map((t) => /* @__PURE__ */ E.createElement(o, {
 		key: t.id,
-		checked: l?.id === t.id,
-		onClick: f(() => e.applyModuleLayout(n, t.id))
-	}, t.name, l?.id === t.id && u ? " *" : ""))), l && u && /* @__PURE__ */ S.createElement(S.Fragment, null, /* @__PURE__ */ S.createElement(j, {
-		title: `Save the ${s} panels as they are now into “${l.name}”, and every workspace using it`,
-		onClick: f(() => e.updateModuleLayout(n, l.id))
-	}, "Update “", l.name, "”"), /* @__PURE__ */ S.createElement(j, {
-		title: `Put the ${s} panels back as “${l.name}” has them`,
-		onClick: f(() => e.revertModule(n))
-	}, "Revert to “", l.name, "”")), i === "module" ? /* @__PURE__ */ S.createElement(M, {
-		placeholder: `${s} layout name`,
-		onSave: (r) => {
+		checked: p?.id === t.id,
+		onClick: g(() => e.applyModuleLayout(n, t.id))
+	}, t.name, p?.id === t.id && m ? " *" : ""))), p && m && /* @__PURE__ */ E.createElement(E.Fragment, null, /* @__PURE__ */ E.createElement(o, {
+		title: `Save the ${d} panels as they are now into “${p.name}”, and every workspace using it`,
+		onClick: g(() => e.updateModuleLayout(n, p.id))
+	}, "Update “", p.name, "”"), /* @__PURE__ */ E.createElement(o, {
+		title: `Put the ${d} panels back as “${p.name}” has them`,
+		onClick: g(() => e.revertModule(n))
+	}, "Revert to “", p.name, "”")), i === "module" ? /* @__PURE__ */ E.createElement(c, {
+		placeholder: `${d} layout name`,
+		onSubmit: (r) => {
 			e.saveModuleLayoutAs(n, r), t();
 		},
 		onCancel: () => a(null)
-	}) : /* @__PURE__ */ S.createElement(j, { onClick: () => a("module") }, "Save current ", s, " layout as…"), /* @__PURE__ */ S.createElement("div", { className: A }), /* @__PURE__ */ S.createElement(j, {
+	}) : /* @__PURE__ */ E.createElement(o, {
+		title: `Save the ${d} panels as they are now as a new ${d} layout`,
+		onClick: () => a("module")
+	}, "Save layout as…"), /* @__PURE__ */ E.createElement(l, null), /* @__PURE__ */ E.createElement(o, {
 		title: "Rename, reorder, export and import layouts and workspaces",
-		onClick: f(() => C.windows.open(x))
+		onClick: g(() => D.windows.open(T))
 	}, "Manage layouts…"));
 }
 //#endregion
 //#region src/Manager.tsx
-var P = {
-	color: "var(--color-text-muted)",
-	fontSize: 11
-};
-function F(e) {
-	let { TextInput: t } = C.ui, [n, r] = S.useState(null);
-	if (n === null) return /* @__PURE__ */ S.createElement("button", {
-		type: "button",
-		title: "Rename",
-		"aria-label": `Rename ${e.label}`,
-		onClick: () => r(e.name),
-		style: {
-			all: "unset",
-			cursor: "text",
-			fontSize: 12,
-			minWidth: 0,
-			flex: 1,
-			overflow: "hidden",
-			textOverflow: "ellipsis",
-			whiteSpace: "nowrap",
-			color: C.ui.tokens.textPrimary
-		}
-	}, e.name, e.suffix);
-	let i = () => {
-		n.trim() && n.trim() !== e.name && e.onRename(n.trim()), r(null);
-	};
-	return /* @__PURE__ */ S.createElement("div", { style: {
+function N(e) {
+	let { Button: t, Text: n, TextInput: r } = D.ui, [i, a] = E.useState(null), o = E.useRef(!1), s = E.useRef(!1), c = E.useRef(null), l = i !== null;
+	E.useLayoutEffect(() => l ? D.ui.onEscape(() => u(!1, !0)) : void 0, [l]), E.useLayoutEffect(() => {
+		!l && s.current && (s.current = !1, c.current?.querySelector("button")?.focus());
+	}, [l]);
+	function u(t, n) {
+		if (o.current) return;
+		o.current = !0;
+		let r = i?.trim();
+		t && r && r !== e.name && e.onRename(r), s.current = n, a(null);
+	}
+	return l ? /* @__PURE__ */ E.createElement("div", { style: {
 		flex: 1,
 		minWidth: 0
-	} }, /* @__PURE__ */ S.createElement(t, {
+	} }, /* @__PURE__ */ E.createElement(r, {
 		autoFocus: !0,
-		value: n,
+		value: i,
 		"aria-label": `New name for ${e.label}`,
-		onChange: r,
-		onBlur: i,
+		onChange: a,
+		onBlur: () => u(!0, !1),
 		onKeyDown: (e) => {
-			e.key === "Enter" && i(), e.key === "Escape" && (e.stopPropagation(), r(null));
+			e.key === "Enter" && (e.preventDefault(), u(!0, !0));
 		}
-	}));
+	})) : /* @__PURE__ */ E.createElement(E.Fragment, null, /* @__PURE__ */ E.createElement("div", { style: {
+		flex: 1,
+		minWidth: 0
+	} }, /* @__PURE__ */ E.createElement(n, { truncate: !0 }, e.name, e.suffix)), /* @__PURE__ */ E.createElement("span", {
+		ref: c,
+		style: { display: "contents" }
+	}, /* @__PURE__ */ E.createElement(t, {
+		size: "sm",
+		variant: "ghost",
+		title: "Rename",
+		"aria-label": `Rename ${e.label}`,
+		onClick: () => {
+			o.current = !1, a(e.name);
+		}
+	}, "✎")));
 }
-function I(e) {
-	let { Button: t } = C.ui;
-	return /* @__PURE__ */ S.createElement(S.Fragment, null, /* @__PURE__ */ S.createElement(t, {
+function P({ children: e }) {
+	let { Text: t } = D.ui;
+	return /* @__PURE__ */ E.createElement("div", { style: {
+		width: 72,
+		flexShrink: 0
+	} }, /* @__PURE__ */ E.createElement(t, { tone: "muted" }, e));
+}
+function F(e) {
+	let { Button: t } = D.ui;
+	return /* @__PURE__ */ E.createElement(E.Fragment, null, /* @__PURE__ */ E.createElement(t, {
 		size: "sm",
 		variant: "ghost",
 		title: "Move up",
 		"aria-label": `Move ${e.label} up`,
 		disabled: e.first,
 		onClick: () => e.onMove(-1)
-	}, "↑"), /* @__PURE__ */ S.createElement(t, {
+	}, "↑"), /* @__PURE__ */ E.createElement(t, {
 		size: "sm",
 		variant: "ghost",
 		title: "Move down",
@@ -702,193 +730,207 @@ function I(e) {
 		onClick: () => e.onMove(1)
 	}, "↓"));
 }
-async function L(e, t = "") {
-	return C.ui.confirmDialog({
+async function I(e, t = "") {
+	return D.ui.confirmDialog({
 		title: `Delete ${e}?`,
 		message: `${e} will be deleted.${t}`,
 		confirmLabel: "Delete",
 		variant: "danger"
 	});
 }
+var L = ":own";
 function R(e) {
-	let { c: t, w: n, labels: r } = e, { Button: i, Select: a, Row: o, Stack: s, Card: l } = C.ui, { ShortcutField: u, LayoutExtensionsEditor: d } = C.components, f = t.state(), p = t.activeWorkspace() === n.id, [m, h] = S.useState(!1);
-	return /* @__PURE__ */ S.createElement(l, null, /* @__PURE__ */ S.createElement(s, { gap: 6 }, /* @__PURE__ */ S.createElement(o, {
+	let { c: t, w: n, labels: r } = e, { Button: i, Select: a, Row: o, Stack: s, Card: c, Text: l, tokens: u } = D.ui, { ShortcutField: f, LayoutExtensionsEditor: p } = D.components, m = t.state(), h = e.picked === n.id, [g, _] = E.useState(!1);
+	return /* @__PURE__ */ E.createElement(c, null, /* @__PURE__ */ E.createElement(s, { gap: 6 }, /* @__PURE__ */ E.createElement("div", {
+		"aria-current": h ? "true" : void 0,
+		style: {
+			borderRadius: 4,
+			padding: "2px 4px",
+			background: h ? u.rowSelected : void 0,
+			boxShadow: h ? `inset 2px 0 0 ${u.accent}` : void 0
+		}
+	}, /* @__PURE__ */ E.createElement(o, {
 		gap: 4,
 		align: "center"
-	}, /* @__PURE__ */ S.createElement("span", {
-		"aria-hidden": "true",
-		style: {
-			width: 12,
-			color: C.ui.tokens.accent
-		}
-	}, p ? "✓" : ""), /* @__PURE__ */ S.createElement(F, {
+	}, /* @__PURE__ */ E.createElement(N, {
 		name: n.name,
 		suffix: t.workspaceEdited(n.id) ? " *" : "",
 		label: `workspace ${n.name}`,
 		onRename: (e) => t.renameWorkspace(n.id, e)
-	}), /* @__PURE__ */ S.createElement(I, {
+	}), /* @__PURE__ */ E.createElement(F, {
 		label: `workspace ${n.name}`,
 		first: e.index === 0,
 		last: e.index === e.count - 1,
 		onMove: (e) => t.moveWorkspace(n.id, e)
-	}), /* @__PURE__ */ S.createElement(i, {
+	}), /* @__PURE__ */ E.createElement(i, {
 		size: "sm",
 		variant: "ghost",
-		onClick: () => t.applyWorkspace(n.id),
-		title: "Switch to this workspace"
-	}, "Apply"), /* @__PURE__ */ S.createElement(i, {
+		"aria-label": `Apply workspace ${n.name}`,
+		title: "Switch to this workspace",
+		onClick: () => t.applyWorkspace(n.id)
+	}, "Apply"), /* @__PURE__ */ E.createElement(i, {
 		size: "sm",
 		variant: "ghost",
+		"aria-label": `Update workspace ${n.name}`,
 		title: "Save every module's arrangement as it is now into this workspace",
 		onClick: () => t.updateWorkspace(n.id, Object.keys(r))
-	}, "Update"), /* @__PURE__ */ S.createElement(i, {
+	}, "Update"), /* @__PURE__ */ E.createElement(i, {
 		size: "sm",
 		variant: "ghost",
+		"aria-label": `Duplicate workspace ${n.name}`,
 		title: "Make a copy of this workspace",
 		onClick: () => t.duplicateWorkspace(n.id)
-	}, "Duplicate"), /* @__PURE__ */ S.createElement(i, {
+	}, "Duplicate"), /* @__PURE__ */ E.createElement(i, {
 		size: "sm",
 		variant: "ghost",
 		title: "Delete this workspace",
 		"aria-label": `Delete workspace ${n.name}`,
 		onClick: async () => {
-			await L(`“${n.name}”`, " Its module layouts are kept.") && t.deleteWorkspace(n.id);
+			await I(`“${n.name}”`, " Its module layouts are kept.") && t.deleteWorkspace(n.id);
 		}
-	}, "×")), Object.entries(r).map(([e, r]) => {
-		let i = [{
-			value: "",
-			label: "Default"
-		}, ...(f.modules[e] ?? []).map((e) => ({
-			value: e.id,
-			label: e.name
-		}))];
-		return /* @__PURE__ */ S.createElement(o, {
+	}, "×"))), Object.entries(r).map(([e, r]) => {
+		let i = !!n.modules[e] && !m.parts[n.id]?.[e], s = [
+			{
+				value: "",
+				label: "Default"
+			},
+			...i ? [{
+				value: L,
+				label: "Own arrangement"
+			}] : [],
+			...(m.modules[e] ?? []).map((e) => ({
+				value: e.id,
+				label: e.name
+			}))
+		];
+		return /* @__PURE__ */ E.createElement(o, {
 			key: e,
 			gap: 8,
 			align: "center",
 			style: { paddingLeft: 16 }
-		}, /* @__PURE__ */ S.createElement("span", { style: {
-			...P,
-			width: 72
-		} }, r), /* @__PURE__ */ S.createElement("div", { style: {
+		}, /* @__PURE__ */ E.createElement(P, null, r), /* @__PURE__ */ E.createElement("div", { style: {
 			flex: 1,
 			minWidth: 0
-		} }, /* @__PURE__ */ S.createElement(a, {
+		} }, /* @__PURE__ */ E.createElement(a, {
 			ariaLabel: `${r} layout of ${n.name}`,
-			value: f.parts[n.id]?.[e] ?? "",
-			options: i,
-			onChange: (r) => t.setPart(n.id, e, r || null)
-		})), c(f, n, e) && /* @__PURE__ */ S.createElement("span", {
-			style: P,
+			value: i ? L : m.parts[n.id]?.[e] ?? "",
+			options: s,
+			onChange: (r) => {
+				r !== L && t.setPart(n.id, e, r || null);
+			}
+		})), d(m, n, e) && /* @__PURE__ */ E.createElement(l, {
+			tone: "muted",
 			title: "Changed since it was taken from its module layout"
 		}, "changed"));
-	}), /* @__PURE__ */ S.createElement(o, {
+	}), /* @__PURE__ */ E.createElement(o, {
 		gap: 8,
 		align: "center",
 		style: { paddingLeft: 16 }
-	}, /* @__PURE__ */ S.createElement("span", { style: {
-		...P,
-		width: 72
-	} }, "Shortcut"), /* @__PURE__ */ S.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ S.createElement(u, { actionId: t.shortcutId(n.id) })), /* @__PURE__ */ S.createElement(i, {
+	}, /* @__PURE__ */ E.createElement(P, null, "Shortcut"), /* @__PURE__ */ E.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ E.createElement(f, { actionId: t.shortcutId(n.id) })), /* @__PURE__ */ E.createElement(i, {
 		size: "sm",
 		variant: "ghost",
-		"aria-expanded": m,
+		"aria-expanded": g,
 		"aria-label": `Extensions for ${n.name}`,
 		title: "Choose which extensions picking this workspace turns on and off",
-		onClick: () => h((e) => !e)
-	}, "Extensions ", m ? "▴" : "▾")), m && /* @__PURE__ */ S.createElement("div", { style: { paddingLeft: 16 } }, /* @__PURE__ */ S.createElement(d, { layoutId: n.id }))));
+		onClick: () => _((e) => !e)
+	}, "Extensions ", g ? "▴" : "▾")), g && /* @__PURE__ */ E.createElement("div", { style: { paddingLeft: 16 } }, /* @__PURE__ */ E.createElement(p, { layoutId: n.id }))));
 }
 function z(e) {
-	let { c: t, module: n, l: r } = e, { Button: i, Row: a } = C.ui, o = t.currentModule() === n, s = t.showing(n)?.id === r.id, c = t.usedBy(n, r.id).map((e) => e.name);
-	return /* @__PURE__ */ S.createElement(a, {
-		gap: 4,
-		align: "center"
-	}, /* @__PURE__ */ S.createElement("span", {
-		"aria-hidden": "true",
-		style: {
-			width: 12,
-			color: C.ui.tokens.accent
+	let { c: t, module: n, label: r, l: i } = e, { ListRow: a } = D.ui, [o, s] = E.useState(!1), c = t.currentModule() === n, l = t.showing(n)?.id === i.id, u = t.usedBy(n, i.id).map((e) => e.name), d = `${r} layout ${i.name}`, f = `Switch to ${r} to use it`, p = [
+		{
+			label: `Rename ${d}`,
+			icon: "✎",
+			title: "Rename",
+			onClick: () => s(!0)
+		},
+		{
+			label: `Move ${d} up`,
+			icon: "↑",
+			title: "Move up",
+			disabled: e.index === 0,
+			onClick: () => t.moveModuleLayout(n, i.id, -1)
+		},
+		{
+			label: `Move ${d} down`,
+			icon: "↓",
+			title: "Move down",
+			disabled: e.index === e.count - 1,
+			onClick: () => t.moveModuleLayout(n, i.id, 1)
+		},
+		{
+			label: `Update ${d}`,
+			icon: "Update",
+			title: c ? `Save the ${r} panels as they are now into it, and every workspace using it` : f,
+			disabled: !c,
+			onClick: () => t.updateModuleLayout(n, i.id)
+		},
+		{
+			label: `Duplicate ${d}`,
+			icon: "Duplicate",
+			title: "Make a copy",
+			onClick: () => t.duplicateModuleLayout(n, i.id)
 		}
-	}, s ? "✓" : ""), /* @__PURE__ */ S.createElement(F, {
-		name: r.name,
-		suffix: s && t.modified(n) ? " *" : "",
-		label: `${e.label} layout ${r.name}`,
-		onRename: (e) => t.renameModuleLayout(n, r.id, e)
-	}), c.length > 0 && /* @__PURE__ */ S.createElement("span", { style: P }, "in ", c.join(", ")), /* @__PURE__ */ S.createElement(I, {
-		label: `${e.label} layout ${r.name}`,
-		first: e.index === 0,
-		last: e.index === e.count - 1,
-		onMove: (e) => t.moveModuleLayout(n, r.id, e)
-	}), o && /* @__PURE__ */ S.createElement(S.Fragment, null, /* @__PURE__ */ S.createElement(i, {
-		size: "sm",
-		variant: "ghost",
-		title: `Show it in ${e.label}`,
-		onClick: () => t.applyModuleLayout(n, r.id)
-	}, "Apply"), /* @__PURE__ */ S.createElement(i, {
-		size: "sm",
-		variant: "ghost",
-		title: `Save the ${e.label} panels as they are now into it, and every workspace using it`,
-		onClick: () => t.updateModuleLayout(n, r.id)
-	}, "Update")), /* @__PURE__ */ S.createElement(i, {
-		size: "sm",
-		variant: "ghost",
-		title: "Make a copy",
-		onClick: () => t.duplicateModuleLayout(n, r.id)
-	}, "Duplicate"), /* @__PURE__ */ S.createElement(i, {
-		size: "sm",
-		variant: "ghost",
-		"aria-label": `Delete ${e.label} layout ${r.name}`,
-		title: "Delete",
-		onClick: async () => {
-			let e = c.length ? ` ${c.join(", ")} keep${c.length === 1 ? "s" : ""} its arrangement.` : "";
-			await L(`“${r.name}”`, e) && t.deleteModuleLayout(n, r.id);
+	];
+	return /* @__PURE__ */ E.createElement(a, {
+		label: !o && l && t.modified(n) ? `${i.name} *` : i.name,
+		detail: u.length > 0 ? `in ${u.join(", ")}` : void 0,
+		current: l,
+		"aria-disabled": !c || void 0,
+		title: c ? `Show it in ${r}` : f,
+		onClick: () => t.applyModuleLayout(n, i.id),
+		onRename: (e) => t.renameModuleLayout(n, i.id, e),
+		renaming: o,
+		onRenamingChange: s,
+		actions: p,
+		removeLabel: `Delete ${d}`,
+		onRemove: async () => {
+			let e = u.length ? ` ${u.join(", ")} keep${u.length === 1 ? "s" : ""} its arrangement.` : "";
+			await I(`“${i.name}”`, e) && t.deleteModuleLayout(n, i.id);
 		}
-	}, "×"));
+	});
 }
-function B(e) {
-	let t = URL.createObjectURL(new Blob([e], { type: "application/json" })), n = document.createElement("a");
-	n.href = t, n.download = "safelight-layouts.json", n.click(), setTimeout(() => URL.revokeObjectURL(t), 1e3);
-}
-function V({ controller: e }) {
-	e.useRevision(), C.layouts.saved.use(), C.stores.useLayoutStore((e) => `${e.activeId}\n${e.editedFrom ?? ""}`), C.stores.useUIStore((e) => e.activeModule);
-	let t = T(), { Button: n, Row: r, Section: i, Stack: a, TextInput: o } = C.ui, [s, c] = S.useState(""), [l, u] = S.useState(""), d = S.useRef(null), f = e.workspaces(), p = e.state(), m = () => {
-		s.trim() && (e.saveWorkspaceAs(s, Object.keys(t)), c(""));
+function B({ controller: e }) {
+	e.useRevision(), D.layouts.saved.use(), D.stores.useLayoutStore((e) => `${e.activeId}\n${e.editedFrom ?? ""}`);
+	let t = D.stores.useLayoutStore((e) => e.activeId);
+	D.stores.useUIStore((e) => e.activeModule);
+	let n = k(), { Button: r, List: i, Row: a, Section: o, Stack: s, Text: c, TextInput: l } = D.ui, [u, d] = E.useState(""), f = u !== "";
+	E.useLayoutEffect(() => f ? D.ui.onEscape(() => d("")) : void 0, [f]);
+	let p = E.useRef(null), m = e.workspaces(), h = e.state(), g = () => {
+		u.trim() && (e.saveWorkspaceAs(u, Object.keys(n)), d(""));
 	};
-	return /* @__PURE__ */ S.createElement("div", { style: {
+	return /* @__PURE__ */ E.createElement("div", { style: {
 		height: "100%",
 		overflowY: "auto",
 		padding: 12
-	} }, /* @__PURE__ */ S.createElement(a, { gap: 16 }, /* @__PURE__ */ S.createElement(i, { title: "Workspaces" }, /* @__PURE__ */ S.createElement(a, { gap: 8 }, /* @__PURE__ */ S.createElement("span", { style: P }, "A workspace picks one layout for each module, and can turn extensions on and off when you pick it."), f.map((n, r) => /* @__PURE__ */ S.createElement(R, {
-		key: n.id,
+	} }, /* @__PURE__ */ E.createElement(s, { gap: 16 }, /* @__PURE__ */ E.createElement(o, { title: /* @__PURE__ */ E.createElement("span", { title: "A workspace picks one layout for each module, and can turn extensions on and off when you pick it." }, "Workspaces") }, /* @__PURE__ */ E.createElement(s, { gap: 8 }, m.map((r, i) => /* @__PURE__ */ E.createElement(R, {
+		key: r.id,
 		c: e,
-		w: n,
-		index: r,
-		count: f.length,
-		labels: t
-	})), f.length === 0 && /* @__PURE__ */ S.createElement("span", { style: P }, "No workspaces yet."), /* @__PURE__ */ S.createElement(r, {
+		w: r,
+		index: i,
+		count: m.length,
+		labels: n,
+		picked: t
+	})), m.length === 0 && /* @__PURE__ */ E.createElement(c, { tone: "muted" }, "No workspaces yet."), /* @__PURE__ */ E.createElement(a, {
 		gap: 6,
 		align: "center"
-	}, /* @__PURE__ */ S.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ S.createElement(o, {
-		value: s,
+	}, /* @__PURE__ */ E.createElement("div", { style: { flex: 1 } }, /* @__PURE__ */ E.createElement(l, {
+		value: u,
 		placeholder: "Workspace name",
 		"aria-label": "New workspace name",
-		onChange: c,
+		onChange: d,
 		onKeyDown: (e) => {
-			e.key === "Enter" && m();
+			e.key === "Enter" && g();
 		}
-	})), /* @__PURE__ */ S.createElement(n, {
+	})), /* @__PURE__ */ E.createElement(r, {
 		size: "sm",
-		disabled: !s.trim(),
-		onClick: m
-	}, "Save current view as workspace")))), /* @__PURE__ */ S.createElement(i, { title: "Module layouts" }, /* @__PURE__ */ S.createElement(a, { gap: 12 }, Object.entries(t).map(([t, n]) => {
-		let r = p.modules[t] ?? [];
-		return /* @__PURE__ */ S.createElement(a, {
+		disabled: !u.trim(),
+		onClick: g
+	}, "Save current view as workspace")))), /* @__PURE__ */ E.createElement(o, { title: "Module layouts" }, /* @__PURE__ */ E.createElement(s, { gap: 12 }, Object.entries(n).map(([t, n]) => {
+		let r = h.modules[t] ?? [];
+		return /* @__PURE__ */ E.createElement(s, {
 			key: t,
 			gap: 4
-		}, /* @__PURE__ */ S.createElement("span", { style: {
-			fontSize: 11,
-			color: C.ui.tokens.textSecondary
-		} }, n), r.map((i, a) => /* @__PURE__ */ S.createElement(z, {
+		}, /* @__PURE__ */ E.createElement(c, { tone: "secondary" }, n), r.length > 0 ? /* @__PURE__ */ E.createElement(i, { ariaLabel: `${n} layouts` }, r.map((i, a) => /* @__PURE__ */ E.createElement(z, {
 			key: i.id,
 			c: e,
 			module: t,
@@ -896,15 +938,24 @@ function V({ controller: e }) {
 			l: i,
 			index: a,
 			count: r.length
-		})), r.length === 0 && /* @__PURE__ */ S.createElement("span", { style: P }, "None saved."));
-	}))), /* @__PURE__ */ S.createElement(i, { title: "Share" }, /* @__PURE__ */ S.createElement(a, { gap: 6 }, /* @__PURE__ */ S.createElement(r, { gap: 6 }, /* @__PURE__ */ S.createElement(n, {
+		}))) : /* @__PURE__ */ E.createElement(c, { tone: "muted" }, "None saved."));
+	}))), /* @__PURE__ */ E.createElement(o, { title: "Share" }, /* @__PURE__ */ E.createElement(a, { gap: 6 }, /* @__PURE__ */ E.createElement(r, {
 		size: "sm",
-		onClick: () => B(e.exportText())
-	}, "Export…"), /* @__PURE__ */ S.createElement(n, {
+		title: "Save every workspace and module layout to a file, to move them to another computer or share them. Workspace shortcuts and the extensions they switch stay on this computer.",
+		onClick: () => {
+			D.files.saveText("safelight-layouts.json", e.exportText(), "application/json").catch((e) => {
+				D.ui.notify({
+					tone: "error",
+					message: e instanceof Error ? e.message : String(e)
+				});
+			});
+		}
+	}, "Export…"), /* @__PURE__ */ E.createElement(r, {
 		size: "sm",
-		onClick: () => d.current?.click()
-	}, "Import…"), /* @__PURE__ */ S.createElement("input", {
-		ref: d,
+		title: "Add the workspaces and module layouts from a file",
+		onClick: () => p.current?.click()
+	}, "Import…"), /* @__PURE__ */ E.createElement("input", {
+		ref: p,
 		type: "file",
 		accept: ".json,application/json",
 		"aria-label": "Layouts file to import",
@@ -913,33 +964,47 @@ function V({ controller: e }) {
 			let n = t.target.files?.[0];
 			if (t.target.value = "", n) try {
 				let t = e.importText(await n.text());
-				u(`Added ${t.workspaces} workspace${t.workspaces === 1 ? "" : "s"} and ${t.moduleLayouts} module layout${t.moduleLayouts === 1 ? "" : "s"}.`);
+				if (t.workspaces === 0 && t.moduleLayouts === 0) {
+					D.ui.notify({
+						tone: "info",
+						message: "Everything in this file is already here."
+					});
+					return;
+				}
+				let r = [[t.workspaces, "workspace"], [t.moduleLayouts, "module layout"]].flatMap(([e, t]) => e > 0 ? [`${e} ${t}${e === 1 ? "" : "s"}`] : []);
+				D.ui.notify({
+					tone: "success",
+					message: `Added ${r.join(" and ")}.`
+				});
 			} catch (e) {
-				u(e instanceof Error ? e.message : String(e));
+				D.ui.notify({
+					tone: "error",
+					message: e instanceof Error ? e.message : String(e)
+				});
 			}
 		}
-	})), /* @__PURE__ */ S.createElement("span", { style: P }, l || "A file of every workspace and module layout, to move them to another computer or share them.")))));
+	})))));
 }
 //#endregion
 //#region src/index.tsx
-function H(e) {
-	w(e);
-	let t = _(e);
+function V(e) {
+	O(e);
+	let t = x(e);
 	e.registerLayoutMenu({
-		id: b,
+		id: w,
 		replacesSavedLayouts: !0,
-		component: ({ close: e }) => /* @__PURE__ */ S.createElement(N, {
+		component: ({ close: e }) => /* @__PURE__ */ E.createElement(M, {
 			controller: t,
 			close: e
 		})
 	}), e.registerWindow({
-		id: x,
+		id: T,
 		title: "Layouts",
 		maximizable: !0,
-		component: () => /* @__PURE__ */ S.createElement(V, { controller: t })
+		component: () => /* @__PURE__ */ E.createElement(B, { controller: t })
 	}), t.syncShortcuts();
 }
 //#endregion
-export { H as activate };
+export { V as activate };
 
 //# sourceMappingURL=index.js.map

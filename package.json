@@ -1,7 +1,7 @@
 {
   "name": "advanced-layouts",
   "private": true,
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Advanced Layouts for Safelight.",
   "type": "module",
   "scripts": {
