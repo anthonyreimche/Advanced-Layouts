@@ -40,7 +40,7 @@ type FakeMembers = Pick<
   windows: Pick<SafelightAPI["windows"], "open" | "close">;
   components: Pick<
     SafelightAPI["components"],
-    "ShortcutField" | "LayoutExtensionsEditor" | "MenuItem" | "MenuLabel" | "MenuSeparator" | "MenuNameField"
+    "ShortcutField" | "LayoutExtensionsEditor" | "WorkspaceLockEditor" | "MenuItem" | "MenuLabel" | "MenuSeparator" | "MenuNameField"
   >;
   files: Pick<SafelightAPI["files"], "saveText">;
   ui: Pick<
@@ -83,6 +83,13 @@ export interface Rig {
   savedFiles: { name: string; text: string; mime?: string }[];
   /** What the next api.files.saveText rejects with, if anything. */
   saveFailure: { error: Error | null };
+  /** Every api.layouts.saved.recordVersions call, by layout id. */
+  recorded: string[];
+  /** The zips api.layouts.saved.extensionFile hands out, by sha256; a missing
+   *  one rejects. */
+  zips: Record<string, string>;
+  /** Every api.layouts.saved.storeExtensionFile call. */
+  storedFiles: { sha256: string; zip: string }[];
   /** Escape as core's keyboard hook hears it: the newest api.ui.onEscape
    *  taker gets the key. False when nothing took it. */
   pressEscape(): boolean;
@@ -113,6 +120,9 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
   const notices: NoticeOptions[] = [];
   const savedFiles: { name: string; text: string; mime?: string }[] = [];
   const saveFailure: { error: Error | null } = { error: null };
+  const recorded: string[] = [];
+  const zips: Record<string, string> = {};
+  const storedFiles: { sha256: string; zip: string }[] = [];
   let nextId = 0;
   const answer = { confirm: true };
 
@@ -157,7 +167,13 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
           const existing = input.id === undefined ? undefined : savedStore.getState().layouts[input.id];
           if (input.id !== undefined && !existing) throw new Error(`There is no saved layout "${input.id}"`);
           const id = existing?.id ?? `user.${++nextId}`;
-          putSaved({ ...existing, id, name: input.name.trim() || existing?.name || "Layout", modules: { ...input.modules } });
+          putSaved({
+            ...existing,
+            id,
+            name: input.name.trim() || existing?.name || "Layout",
+            modules: { ...input.modules },
+            ...(!existing && input.lock ? { lock: input.lock } : {}),
+          });
           if (existing && layoutStore.getState().activeId === id) {
             const def = input.modules[current()];
             if (def) docks[current()] = def;
@@ -173,6 +189,28 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
           if (layoutStore.getState().activeId === id) layoutStore.setState({ activeId: CUSTOM, editedFrom: undefined });
         },
         onChange: (listener) => savedStore.subscribe(listener),
+        duplicate: (id, name) => {
+          const existing = savedStore.getState().layouts[id];
+          if (!existing) throw new Error(`There is no saved layout "${id}"`);
+          const copy = `user.${++nextId}`;
+          putSaved({ ...existing, id: copy, name: name?.trim() || existing.name });
+          return copy;
+        },
+        recordVersions: async (id) => {
+          recorded.push(id);
+        },
+        extensionFile: async (id, extensionId) => {
+          const entry = savedStore.getState().layouts[id]?.lock?.extensions[extensionId];
+          const zip = entry?.sha256 ? zips[entry.sha256] : undefined;
+          if (!entry || !zip) throw new Error("Couldn't get it");
+          return { id: extensionId, version: entry.version, sha256: entry.sha256!, zip };
+        },
+        storeExtensionFile: async (file) => {
+          if (file.zip === "bad") throw new Error("The file isn't the one the workspace was made with.");
+          const added = !storedFiles.some((f) => f.sha256 === file.sha256);
+          storedFiles.push({ sha256: file.sha256, zip: file.zip });
+          return { added };
+        },
       },
     },
     settings: {
@@ -198,6 +236,8 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
       ShortcutField: ({ actionId }) => React.createElement("span", { "data-testid": "shortcut-field", "data-action": actionId }),
       LayoutExtensionsEditor: ({ layoutId }) =>
         React.createElement("div", { "data-testid": "layout-extensions", "data-layout": layoutId }),
+      WorkspaceLockEditor: ({ layoutId }) =>
+        React.createElement("div", { "data-testid": "workspace-lock", "data-layout": layoutId }),
       ...menuKit,
     },
     files: {
@@ -246,6 +286,9 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
     notices,
     savedFiles,
     saveFailure,
+    recorded,
+    zips,
+    storedFiles,
     pressEscape: () => {
       const top = escapes.at(-1);
       if (!top) return false;

@@ -298,3 +298,126 @@ describe("the layouts file", () => {
     expect(() => c.importText("{")).toThrow(/layouts file/);
   });
 });
+
+describe("workspace extension versions", () => {
+  const lock = {
+    mode: "lock" as const,
+    extensions: {
+      "acme.film": {
+        version: "1.4.0",
+        repo: "acme/film",
+        sha256: "a".repeat(64),
+        from: "release" as const,
+        name: "Film Look",
+        kind: "pixels" as const,
+      },
+    },
+  };
+
+  it("notes the versions running when a workspace is updated", () => {
+    const { rig, c } = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal } }]);
+    c.updateWorkspace("user.a", MODULES);
+    expect(rig.recorded).toEqual(["user.a"]);
+  });
+
+  it("doesn't note them on a rename or a module pick", () => {
+    const { rig, c } = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal } }]);
+    c.renameWorkspace("user.a", "Cull");
+    const id = c.saveModuleLayoutAs("develop", "RAW");
+    c.setPart("user.a", "develop", id);
+    expect(rig.recorded).toEqual([]);
+  });
+
+  it("gives an imported workspace the versions its file keeps", () => {
+    const from = setup([{ id: "user.a", name: "Culling", modules: { develop: minimal }, lock: { ...lock, accepted: true } }]);
+    const text = from.c.exportText();
+    const { rig, c } = setup();
+    c.importText(text);
+    const created = Object.values(rig.saved()).find((l) => l.name === "Culling");
+    expect(created?.lock).toEqual(lock);
+  });
+
+  it("carries the locked versions' zips when asked, once each, and says which it couldn't get", async () => {
+    const grain = { ...lock.extensions["acme.film"], name: "Grain", version: "0.9.2", sha256: "b".repeat(64) };
+    const { rig, c } = setup([
+      { id: "user.a", name: "Culling", modules: { develop: minimal }, lock: { ...lock, extensions: { ...lock.extensions, "acme.grain": grain } } },
+      { id: "user.b", name: "Same", modules: { develop: raw }, lock },
+      { id: "user.c", name: "Recorded", modules: { develop: raw }, lock: { ...lock, mode: "record" } },
+    ]);
+    rig.zips["a".repeat(64)] = "UEsDBA==";
+    const out = await c.exportTextWithFiles();
+    const file = JSON.parse(out.text);
+    expect(file.extensionFiles).toEqual({
+      format: 1,
+      files: [{ id: "acme.film", version: "1.4.0", sha256: "a".repeat(64), zip: "UEsDBA==" }],
+    });
+    expect(out.skipped).toEqual({ noFile: [], failed: ["Grain 0.9.2"] });
+    expect(file.version).toBe(1);
+  });
+
+  it("keeps a file's zips on import and counts those refused", async () => {
+    const { rig, c } = setup();
+    const text = JSON.stringify({
+      format: "safelight-layouts",
+      version: 1,
+      moduleLayouts: {},
+      workspaces: [],
+      extensionFiles: {
+        format: 1,
+        files: [
+          { id: "acme.film", version: "1.4.0", sha256: "a".repeat(64), zip: "UEsDBA==" },
+          { id: "acme.bad", version: "1.0.0", sha256: "c".repeat(64), zip: "bad" },
+          { id: "acme.junk", sha256: 3 },
+        ],
+      },
+    });
+    expect(await c.storeFiles(text)).toEqual({ stored: 1, refused: 1 });
+    expect(rig.storedFiles).toEqual([{ sha256: "a".repeat(64), zip: "UEsDBA==" }]);
+    expect(await c.storeFiles(text)).toEqual({ stored: 0, refused: 1 });
+  });
+
+  it("copies the extension ticks and the versions on Duplicate", () => {
+    const { rig, c } = setup([
+      {
+        id: "user.a",
+        name: "Culling",
+        modules: { develop: minimal },
+        switchesExtensions: true,
+        extensions: { "acme.panel": false },
+        lock,
+      },
+    ]);
+    const copy = c.duplicateWorkspace("user.a");
+    expect(rig.saved()[copy]).toMatchObject({
+      name: "Culling 2",
+      switchesExtensions: true,
+      extensions: { "acme.panel": false },
+      lock,
+    });
+  });
+});
+
+describe("what an export with extensions leaves out", () => {
+  it("is grouped by why: no fixed file to carry, or couldn't be downloaded", async () => {
+    const { skippedText } = await import("../src/Manager");
+    const base = { repo: "acme/x", sha256: "d".repeat(64), from: "release" as const, kind: "pixels" as const };
+    const extensions = Object.fromEntries(
+      Array.from({ length: 5 }, (_, i) => [`acme.old${i}`, { ...base, name: `Old ${i}`, version: "1.0.0", sha256: null }]),
+    );
+    const { rig, c } = setup([
+      {
+        id: "user.a",
+        name: "Culling",
+        modules: { develop: minimal },
+        lock: { mode: "lock", extensions: { ...extensions, "acme.glow": { ...base, name: "Glow", version: "1.0.5" } } },
+      },
+    ]);
+    const out = await c.exportTextWithFiles();
+    expect(out.skipped).toEqual({ noFile: ["Old 0 1.0.0", "Old 1 1.0.0", "Old 2 1.0.0", "Old 3 1.0.0", "Old 4 1.0.0"], failed: ["Glow 1.0.5"] });
+    expect(rig.zips).toEqual({});
+    expect(skippedText(out.skipped)).toBe(
+      "Saved without some extension files. 5 can't be included, as they were installed before Safelight 3.2.10 or not from a release; 1 couldn't be downloaded: Glow 1.0.5.",
+    );
+    expect(skippedText({ noFile: [], failed: [] })).toBe("");
+  });
+});

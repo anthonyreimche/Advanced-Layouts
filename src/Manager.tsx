@@ -127,12 +127,13 @@ function WorkspaceRow(props: {
 }) {
   const { c, w, labels } = props;
   const { Button, Select, Row, Stack, Card, Text, tokens } = api.ui;
-  const { ShortcutField, LayoutExtensionsEditor } = api.components;
+  const { ShortcutField, LayoutExtensionsEditor, WorkspaceLockEditor } = api.components;
   const state = c.state();
   // As in the Layout menu: while a dock edit has Custom picked, the workspace
   // it came from only reads as changed.
   const picked = props.picked === w.id;
-  const [showExtensions, setShowExtensions] = React.useState(false);
+  const [open, setOpen] = React.useState<"extensions" | "versions" | null>(null);
+  const toggle = (list: "extensions" | "versions") => setOpen((v) => (v === list ? null : list));
   return (
     <Card>
       <Stack gap={6}>
@@ -230,17 +231,32 @@ function WorkspaceRow(props: {
           <Button
             size="sm"
             variant="ghost"
-            aria-expanded={showExtensions}
+            aria-expanded={open === "extensions"}
             aria-label={`Extensions for ${w.name}`}
             title="Choose which extensions picking this workspace turns on and off"
-            onClick={() => setShowExtensions((v) => !v)}
+            onClick={() => toggle("extensions")}
           >
-            Extensions {showExtensions ? "▴" : "▾"}
+            Extensions {open === "extensions" ? "▴" : "▾"}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={open === "versions"}
+            aria-label={`Versions for ${w.name}`}
+            title="Choose whether this workspace keeps the versions of its extensions, and see the ones it keeps"
+            onClick={() => toggle("versions")}
+          >
+            Versions {open === "versions" ? "▴" : "▾"}
           </Button>
         </Row>
-        {showExtensions && (
+        {open === "extensions" && (
           <div style={{ paddingLeft: 16 }}>
             <LayoutExtensionsEditor layoutId={w.id} />
+          </div>
+        )}
+        {open === "versions" && (
+          <div style={{ paddingLeft: 16 }}>
+            <WorkspaceLockEditor layoutId={w.id} />
           </div>
         )}
       </Stack>
@@ -300,6 +316,65 @@ function ModuleLayoutRow(props: { c: Controller; module: string; label: string; 
       }}
     />
   );
+}
+
+/** "a", "a and b", "a, b and c". */
+const listed = (parts: readonly string[]): string =>
+  parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+
+/** Names shown in a notice before it gives only the count. */
+const NAMED_UP_TO = 3;
+
+const counted = (names: readonly string[], why: string): string =>
+  names.length === 0 ? "" : `${names.length} ${why}${names.length <= NAMED_UP_TO ? `: ${names.join(", ")}` : ""}`;
+
+/** What an export left out, a group per reason, or "" when it left nothing. */
+export function skippedText(skipped: { noFile: readonly string[]; failed: readonly string[] }): string {
+  const parts = [
+    counted(skipped.noFile, "can't be included, as they were installed before Safelight 3.2.10 or not from a release"),
+    counted(skipped.failed, "couldn't be downloaded"),
+  ].filter(Boolean);
+  return parts.length ? `Saved without some extension files. ${parts.join("; ")}.` : "";
+}
+
+/** Over this, the export asks first: the file is held whole in memory. */
+const LARGE_EXPORT_BYTES = 100 * 1024 * 1024;
+
+async function exportWithFiles(c: Controller): Promise<void> {
+  try {
+    const { text, skipped, bytes } = await c.exportTextWithFiles();
+    if (
+      bytes > LARGE_EXPORT_BYTES &&
+      !(await api.ui.confirmDialog({
+        title: "Save a large file?",
+        message: `The extension files come to ${Math.round(bytes / (1024 * 1024))} MB.`,
+        confirmLabel: "Save",
+      }))
+    )
+      return;
+    await api.files.saveText("safelight-layouts.json", text, "application/json");
+    const left = skippedText(skipped);
+    if (left)
+      api.ui.notify({
+        tone: "warning",
+        message: left,
+        action: {
+          label: "Details",
+          run: () =>
+            void api.ui.alertDialog({
+              title: "Extension files left out",
+              message: [
+                skipped.noFile.length ? `No fixed file to carry:\n${skipped.noFile.join("\n")}` : "",
+                skipped.failed.length ? `Couldn't be downloaded:\n${skipped.failed.join("\n")}` : "",
+              ]
+                .filter(Boolean)
+                .join("\n\n"),
+            }),
+        },
+      });
+  } catch (err) {
+    api.ui.notify({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+  }
 }
 
 export function Manager({ controller: c }: { controller: Controller }) {
@@ -379,7 +454,7 @@ export function Manager({ controller: c }: { controller: Controller }) {
           <Row gap={6}>
             <Button
               size="sm"
-              title="Save every workspace and module layout to a file, to move them to another computer or share them. Workspace shortcuts and the extensions they switch stay on this computer."
+              title="Save every workspace and module layout to a file, to move them to another computer or share them. Workspace shortcuts and the extensions they switch stay on this computer; the extension versions a workspace keeps go with it."
               onClick={() => {
                 api.files.saveText("safelight-layouts.json", c.exportText(), "application/json").catch((err: unknown) => {
                   api.ui.notify({ tone: "error", message: err instanceof Error ? err.message : String(err) });
@@ -387,6 +462,13 @@ export function Manager({ controller: c }: { controller: Controller }) {
               }}
             >
               Export…
+            </Button>
+            <Button
+              size="sm"
+              title="Save every workspace and module layout with the files of the extension versions locked workspaces keep, so they open on a computer that can't get those versions"
+              onClick={() => void exportWithFiles(c)}
+            >
+              Export with extensions…
             </Button>
             <Button size="sm" title="Add the workspaces and module layouts from a file" onClick={() => fileInput.current?.click()}>
               Import…
@@ -402,17 +484,25 @@ export function Manager({ controller: c }: { controller: Controller }) {
                 e.target.value = "";
                 if (!file) return;
                 try {
-                  const added = c.importText(await file.text());
-                  if (added.workspaces === 0 && added.moduleLayouts === 0) {
+                  const text = await file.text();
+                  const added = c.importText(text);
+                  const files = await c.storeFiles(text);
+                  if (files.refused > 0)
+                    api.ui.notify({
+                      tone: "warning",
+                      message: `Safelight didn't keep ${files.refused} of the extension files in this file.`,
+                    });
+                  if (added.workspaces === 0 && added.moduleLayouts === 0 && files.stored === 0) {
                     api.ui.notify({ tone: "info", message: "Everything in this file is already here." });
                     return;
                   }
                   const counts = [
                     [added.workspaces, "workspace"],
                     [added.moduleLayouts, "module layout"],
+                    [files.stored, "extension file"],
                   ] as const;
                   const parts = counts.flatMap(([n, noun]) => (n > 0 ? [`${n} ${noun}${n === 1 ? "" : "s"}`] : []));
-                  api.ui.notify({ tone: "success", message: `Added ${parts.join(" and ")}.` });
+                  api.ui.notify({ tone: "success", message: `Added ${listed(parts)}.` });
                 } catch (err) {
                   api.ui.notify({ tone: "error", message: err instanceof Error ? err.message : String(err) });
                 }

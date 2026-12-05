@@ -314,6 +314,64 @@ describe("the layouts file", () => {
     expect(result.creates.map((c) => c.name)).toEqual(["Culling 2", "Culling"]);
   });
 
+  describe("extension versions", () => {
+    const entry = {
+      version: "1.4.0",
+      repo: "acme/film",
+      sha256: "a".repeat(64),
+      from: "release" as const,
+      name: "Film Look",
+      kind: "pixels" as const,
+    };
+    const lock = { mode: "lock" as const, extensions: { "acme.film": entry }, recorded: { app: "3.2.10" } };
+    const locked: SavedLayout[] = [
+      { ...saved[0], lock: { ...lock, accepted: true } },
+      { ...saved[1], lock: { mode: "off", extensions: {} } },
+    ];
+
+    it("carries a workspace's versions, never whether they were accepted, and nothing for Off", () => {
+      const file = exportFile(state, locked);
+      expect(file.workspaces.find((w) => w.name === "Culling")?.lock).toEqual(lock);
+      expect(file.workspaces.find((w) => w.name === "RAW editing")).not.toHaveProperty("lock");
+    });
+
+    it("hands the versions to the workspace an import creates", () => {
+      const result = importFile(JSON.parse(JSON.stringify(exportFile(state, locked))), EMPTY_STATE, [], ids());
+      expect(result.creates.find((c) => c.name === "Culling")?.lock).toEqual(lock);
+      expect(result.creates.find((c) => c.name === "RAW editing")?.lock).toBeUndefined();
+    });
+
+    it("adds nothing again when Safelight tidied the stored lock (case, names, accepted)", () => {
+      const tidied: SavedLayout[] = [
+        { ...saved[0], lock: { ...lock, extensions: { "acme.film": { ...entry, name: "Film", sha256: "A".repeat(64) } }, accepted: true } },
+        saved[1],
+      ];
+      const file = JSON.parse(JSON.stringify(exportFile(state, locked)));
+      expect(importFile(file, state, tidied, ids()).creates).toEqual([]);
+    });
+
+    it("keeps only well-formed entries of a file's lock", () => {
+      const file = JSON.parse(JSON.stringify(exportFile(state, locked)));
+      file.workspaces.find((w: { name: string }) => w.name === "Culling").lock.extensions["acme.bad"] = "nope";
+      const result = importFile(file, EMPTY_STATE, [], ids());
+      expect(Object.keys(result.creates.find((c) => c.name === "Culling")!.lock!.extensions)).toEqual(["acme.film"]);
+    });
+
+    it("drops a lock that isn't one", () => {
+      const file = JSON.parse(JSON.stringify(exportFile(state, locked)));
+      file.workspaces[1].lock = { mode: "frozen", extensions: [] };
+      const result = importFile(file, EMPTY_STATE, [], ids());
+      expect(result.creates.every((c) => c.lock === undefined)).toBe(true);
+    });
+
+    it("adds nothing again for the same file, and a copy for the same workspace with other versions", () => {
+      const file = JSON.parse(JSON.stringify(exportFile(state, locked)));
+      expect(importFile(file, state, locked, ids()).creates).toEqual([]);
+      file.workspaces.find((w: { name: string }) => w.name === "Culling").lock.extensions["acme.film"].version = "2.0.0";
+      expect(importFile(file, state, locked, ids()).creates.map((c) => c.name)).toEqual(["Culling 2"]);
+    });
+  });
+
   it("refuses a file that isn't a layouts file", () => {
     expect(() => importFile({ hello: 1 }, EMPTY_STATE, [], ids())).toThrow(/layouts file/);
   });

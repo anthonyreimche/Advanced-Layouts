@@ -3,13 +3,14 @@
 // saved layout changed elsewhere (Preferences, another window) is picked up
 // on the next read without anything being written back.
 
-import type { ModuleLayoutDef, SafelightAPI, SavedLayout } from "./safelight";
+import type { ExtensionFile, ModuleLayoutDef, SafelightAPI, SavedLayout } from "./safelight";
 import {
   EMPTY_STATE,
   addModuleLayout,
   drifted,
   exportFile,
   importFile,
+  readExtensionFiles,
   reconcile,
   sameDef,
   uniqueName,
@@ -167,6 +168,7 @@ export function createController(api: SafelightAPI) {
     if (!layout) return;
     const captured = captureParts(state(), modules, layout.name);
     api.layouts.saved.save({ id, name: layout.name, modules: { ...layout.modules, ...captured.defs } });
+    void api.layouts.saved.recordVersions(id);
     persist({
       ...captured.state,
       parts: { ...captured.state.parts, [id]: { ...captured.state.parts[id], ...captured.parts } },
@@ -201,16 +203,12 @@ export function createController(api: SafelightAPI) {
     bump();
   }
 
-  /** A copy beside the original. Its extension ticks aren't copied: those are
-   *  set in Preferences. */
+  /** A copy beside the original, with its extension ticks and versions. */
   function duplicateWorkspace(id: string): string {
     const layout = savedById(id);
     if (!layout) return id;
     const s = state();
-    const copy = api.layouts.saved.save({
-      name: uniqueName(layout.name, savedList().map((l) => l.name)),
-      modules: layout.modules,
-    });
+    const copy = api.layouts.saved.duplicate(id, uniqueName(layout.name, savedList().map((l) => l.name)));
     const order = s.order.filter((o) => o !== copy);
     order.splice(order.indexOf(id) + 1, 0, copy);
     const unlinked = s.unlinked?.[id];
@@ -387,6 +385,63 @@ export function createController(api: SafelightAPI) {
     return JSON.stringify(exportFile(state(), workspaces()), null, 2);
   }
 
+  /** The layouts file with the release zips of every version a locked
+   *  workspace keeps, each once. `skipped` names those left out, by why:
+   *  `noFile`, with no fixed release file to carry (installed before Safelight
+   *  3.2.10, or not from a release), and `failed`, which couldn't be had. */
+  async function exportTextWithFiles(): Promise<{
+    text: string;
+    skipped: { noFile: string[]; failed: string[] };
+    bytes: number;
+  }> {
+    const file = exportFile(state(), workspaces());
+    const files: ExtensionFile[] = [];
+    const skipped = { noFile: [] as string[], failed: [] as string[] };
+    const seen = new Set<string>();
+    for (const w of workspaces()) {
+      if (w.lock?.mode !== "lock") continue;
+      for (const [id, entry] of Object.entries(w.lock.extensions)) {
+        const key = entry.sha256 ?? `${id}@${entry.version}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const label = `${entry.name} ${entry.version}`;
+        if (entry.from !== "release" || !entry.repo || !entry.sha256) {
+          skipped.noFile.push(label);
+          continue;
+        }
+        try {
+          files.push(await api.layouts.saved.extensionFile(w.id, id));
+        } catch {
+          skipped.failed.push(label);
+        }
+      }
+    }
+    const text = JSON.stringify(files.length ? { ...file, extensionFiles: { format: 1, files } } : file, null, 2);
+    return { text, skipped, bytes: files.reduce((n, f) => n + Math.floor((f.zip.length * 3) / 4), 0) };
+  }
+
+  /** Keep the release zips a layouts file carries, for the first switch to
+   *  the workspaces that lock them. Safelight refuses one that isn't what
+   *  its lock recorded. */
+  async function storeFiles(text: string): Promise<{ stored: number; refused: number }> {
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return { stored: 0, refused: 0 };
+    }
+    let stored = 0;
+    let refused = 0;
+    for (const file of readExtensionFiles(json)) {
+      try {
+        if ((await api.layouts.saved.storeExtensionFile(file)).added) stored++;
+      } catch {
+        refused++;
+      }
+    }
+    return { stored, refused };
+  }
+
   /** Add a layouts file's module layouts and workspaces. */
   function importText(text: string): { workspaces: number; moduleLayouts: number } {
     let json: unknown;
@@ -399,7 +454,11 @@ export function createController(api: SafelightAPI) {
     const result = importFile(json, s, savedList(), newId);
     let next = result.state;
     for (const create of result.creates) {
-      const id = api.layouts.saved.save({ name: create.name, modules: create.modules });
+      const id = api.layouts.saved.save({
+        name: create.name,
+        modules: create.modules,
+        ...(create.lock ? { lock: create.lock } : {}),
+      });
       next = {
         ...next,
         parts: { ...next.parts, [id]: create.parts },
@@ -455,7 +514,9 @@ export function createController(api: SafelightAPI) {
     shortcutId,
     syncShortcuts,
     exportText,
+    exportTextWithFiles,
     importText,
+    storeFiles,
   };
 }
 

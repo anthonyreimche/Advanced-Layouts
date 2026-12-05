@@ -248,6 +248,20 @@ describe("the Layouts window", () => {
     expect(rig.opened).toEqual([]);
   });
 
+  it("shows the extension versions a workspace keeps, one list open at a time", () => {
+    const { c } = setup();
+    render(<Manager controller={c} />);
+    expect(screen.queryByTestId("workspace-lock")).toBeNull();
+    const toggle = item("Versions for Culling");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.getAttribute("title")).toMatch(/keeps the versions of its extensions/);
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("workspace-lock").getAttribute("data-layout")).toBe("user.a");
+    fireEvent.click(item("Extensions for Culling"));
+    expect(screen.queryByTestId("workspace-lock")).toBeNull();
+    expect(screen.getByTestId("layout-extensions")).toBeTruthy();
+  });
+
   it("explains workspaces and sharing in tooltips, not standing text", () => {
     const { c } = setup();
     render(<Manager controller={c} />);
@@ -271,6 +285,68 @@ describe("the Layouts window", () => {
     fireEvent.click(item("Export…"));
     await vi.waitFor(() => expect(rig.savedFiles).toHaveLength(1));
     expect(rig.savedFiles[0]).toEqual({ name: "safelight-layouts.json", text: c.exportText(), mime: "application/json" });
+  });
+
+  it("exports with the locked versions' files, and says which it couldn't get", async () => {
+    const entry = { version: "1.4.0", repo: "acme/film", sha256: "a".repeat(64), from: "release" as const, name: "Film Look", kind: "pixels" as const };
+    const { rig, c } = setup([
+      {
+        id: "user.a",
+        name: "Culling",
+        modules: { develop: minimal },
+        lock: { mode: "lock", extensions: { "acme.film": entry, "acme.grain": { ...entry, name: "Grain", sha256: "b".repeat(64) } } },
+      },
+    ]);
+    rig.zips["a".repeat(64)] = "UEsDBA==";
+    render(<Manager controller={c} />);
+    expect(item("Export with extensions…").getAttribute("title")).toMatch(/files of the extension versions/);
+    fireEvent.click(item("Export with extensions…"));
+    await vi.waitFor(() => expect(rig.savedFiles).toHaveLength(1));
+    expect(JSON.parse(rig.savedFiles[0].text).extensionFiles.files).toHaveLength(1);
+    await vi.waitFor(() => expect(rig.notices).toHaveLength(1));
+    expect(rig.notices[0]).toMatchObject({
+      tone: "warning",
+      message: "Saved without some extension files. 1 couldn't be downloaded: Grain 1.4.0.",
+      action: { label: "Details" },
+    });
+  });
+
+  it("keeps an imported file's extension files and counts them", async () => {
+    const { rig, c } = setup();
+    render(<Manager controller={c} />);
+    const text = JSON.stringify({
+      format: "safelight-layouts",
+      version: 1,
+      moduleLayouts: {},
+      workspaces: [],
+      extensionFiles: { format: 1, files: [{ id: "acme.film", version: "1.4.0", sha256: "a".repeat(64), zip: "UEsDBA==" }] },
+    });
+    fireEvent.change(screen.getByLabelText("Layouts file to import"), { target: { files: [new File([text], "l.json")] } });
+    await vi.waitFor(() => expect(rig.notices).toHaveLength(1));
+    expect(rig.notices[0]).toEqual({ tone: "success", message: "Added 1 extension file." });
+  });
+
+  it("lists three counts with commas, and words a refused file without overclaiming", async () => {
+    const from = setup([{ id: "user.a", name: "Culling", modules: { library: grid, develop: minimal } }]).c.exportText();
+    cleanup();
+    const { rig, c } = setup([{ id: "user.z", name: "Mine", modules: { develop: raw } }]);
+    render(<Manager controller={c} />);
+    const file = JSON.parse(from);
+    file.extensionFiles = {
+      format: 1,
+      files: [
+        { id: "acme.film", version: "1.4.0", sha256: "a".repeat(64), zip: "UEsDBA==" },
+        { id: "acme.bad", version: "1.0.0", sha256: "c".repeat(64), zip: "bad" },
+      ],
+    };
+    fireEvent.change(screen.getByLabelText("Layouts file to import"), {
+      target: { files: [new File([JSON.stringify(file)], "l.json")] },
+    });
+    await vi.waitFor(() => expect(rig.notices).toHaveLength(2));
+    expect(rig.notices).toEqual([
+      { tone: "warning", message: "Safelight didn't keep 1 of the extension files in this file." },
+      { tone: "success", message: "Added 1 workspace, 2 module layouts and 1 extension file." },
+    ]);
   });
 
   it("tells the person when the export can't be written, in a notice", async () => {

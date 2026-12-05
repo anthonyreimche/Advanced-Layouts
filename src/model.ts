@@ -4,7 +4,7 @@
 // remembers which module layout each of its modules came from ("parts"), so
 // updating a module layout updates every workspace built from it.
 
-import type { ModuleLayoutDef } from "./safelight";
+import type { ExtensionFile, ModuleLayoutDef, WorkspaceLock } from "./safelight";
 
 export interface ModuleLayout {
   id: string;
@@ -32,6 +32,56 @@ export interface SavedLayout {
   id: string;
   name: string;
   modules: Partial<Record<string, ModuleLayoutDef>>;
+  lock?: WorkspaceLock;
+}
+
+/** A lock as a file carries it: never whether it was accepted here. */
+export type FileLock = Omit<WorkspaceLock, "accepted">;
+
+/** The lock a file or Safelight holds, for a file: null while Off. */
+function fileLock(lock: WorkspaceLock | undefined): FileLock | null {
+  if (!lock || lock.mode === "off") return null;
+  return { mode: lock.mode, extensions: lock.extensions, ...(lock.recorded ? { recorded: lock.recorded } : {}) };
+}
+
+/** A lock from a file, or null when it isn't one. Safelight checks every entry
+ *  again when it stores it. */
+function readLock(v: unknown): FileLock | null {
+  if (!isRecord(v) || (v.mode !== "record" && v.mode !== "lock") || !isRecord(v.extensions)) return null;
+  const extensions: FileLock["extensions"] = {};
+  for (const [id, e] of Object.entries(v.extensions)) {
+    if (!isRecord(e) || typeof e.version !== "string") continue;
+    extensions[id] = {
+      version: e.version,
+      repo: typeof e.repo === "string" ? e.repo : null,
+      sha256: typeof e.sha256 === "string" ? e.sha256 : null,
+      from: e.from === "source" || e.from === "branch" || e.from === "dev" ? e.from : "release",
+      name: typeof e.name === "string" ? e.name : id,
+      ...(typeof e.minAppVersion === "string" ? { minAppVersion: e.minAppVersion } : {}),
+      kind: e.kind === "pixels" || e.kind === "interface" ? e.kind : "unknown",
+    };
+  }
+  return {
+    mode: v.mode,
+    extensions,
+    ...(isRecord(v.recorded) && typeof v.recorded.app === "string" ? { recorded: { app: v.recorded.app } } : {}),
+  };
+}
+
+/** Whether two locks keep the same versions: the same mode and, for each
+ *  extension, the same version and file. Whatever Safelight tidied when it
+ *  stored one (letter case, names) and whatever was accepted where don't count. */
+function sameLock(a: WorkspaceLock | undefined, b: WorkspaceLock | undefined): boolean {
+  const key = (l: WorkspaceLock | undefined) => {
+    const f = fileLock(l);
+    if (!f) return "";
+    const ids = Object.keys(f.extensions).sort();
+    return JSON.stringify([
+      f.mode,
+      ids.map((id) => [id, f.extensions[id].version, f.extensions[id].sha256?.toLowerCase() ?? null]),
+    ]);
+  };
+  return key(a) === key(b);
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -180,8 +230,28 @@ export interface LayoutsFile {
   version: 1;
   moduleLayouts: Record<string, { name: string; def: ModuleLayoutDef }[]>;
   /** `modules` is the workspace's own arrangement, which differs from its
-   *  parts' while it shows as changed. Files from 1.0.1 and before lack it. */
-  workspaces: { name: string; parts: Record<string, string>; modules?: Record<string, ModuleLayoutDef> }[];
+   *  parts' while it shows as changed. Files from 1.0.1 and before lack it.
+   *  `lock` holds the extension versions a workspace keeps (1.1.0). */
+  workspaces: {
+    name: string;
+    parts: Record<string, string>;
+    modules?: Record<string, ModuleLayoutDef>;
+    lock?: FileLock;
+  }[];
+  /** The release zips of the versions locked workspaces keep, when the file
+   *  was saved with them (1.1.0). Its own format number, so a later container
+   *  can sit beside it. */
+  extensionFiles?: { format: 1; files: ExtensionFile[] };
+}
+
+/** The zips a layouts file carries, as far as they look like zips; Safelight
+ *  checks each against its hash before keeping it. */
+export function readExtensionFiles(file: unknown): { sha256: string; zip: string }[] {
+  if (!isRecord(file) || !isRecord(file.extensionFiles) || file.extensionFiles.format !== 1) return [];
+  const files = file.extensionFiles.files;
+  return (Array.isArray(files) ? files : []).flatMap((f) =>
+    isRecord(f) && typeof f.sha256 === "string" && typeof f.zip === "string" ? [{ sha256: f.sha256, zip: f.zip }] : [],
+  );
 }
 
 /** Every module layout, and each workspace with its own arrangement and the
@@ -197,6 +267,7 @@ export function exportFile(state: LayoutsState, saved: readonly SavedLayout[]): 
     workspaces: state.order.flatMap((id) => {
       const layout = byId.get(id);
       if (!layout) return [];
+      const lock = fileLock(layout.lock);
       return [
         {
           name: layout.name,
@@ -209,6 +280,7 @@ export function exportFile(state: LayoutsState, saved: readonly SavedLayout[]): 
           modules: Object.fromEntries(
             Object.entries(layout.modules).flatMap(([m, def]) => (def ? [[m, def]] : [])),
           ),
+          ...(lock ? { lock } : {}),
         },
       ];
     }),
@@ -253,6 +325,8 @@ export interface WorkspaceCreate {
   parts: Record<string, string>;
   /** Modules whose arrangement the file holds without a module layout. */
   unlinked: string[];
+  /** The extension versions it keeps, when the file says. */
+  lock?: FileLock;
 }
 
 /** Whether two workspaces' arrangements look the same, module for module. */
@@ -301,7 +375,7 @@ export function importFile(
     }
   }
   const creates: WorkspaceCreate[] = [];
-  const here: { name: string; modules: Partial<Record<string, ModuleLayoutDef>> }[] = [...saved];
+  const here: { name: string; modules: Partial<Record<string, ModuleLayoutDef>>; lock?: WorkspaceLock }[] = [...saved];
   for (const w of Array.isArray(file.workspaces) ? file.workspaces : []) {
     if (!isRecord(w) || typeof w.name !== "string" || !w.name.trim()) continue;
     const parts: Record<string, string> = {};
@@ -315,11 +389,13 @@ export function importFile(
       if (def) modules[m] = def;
     }
     const wanted = w.name.trim();
-    const same = (h: { modules: Partial<Record<string, ModuleLayoutDef>> }) => sameModules(h.modules, modules);
+    const lock = readLock(w.lock) ?? undefined;
+    const same = (h: { modules: Partial<Record<string, ModuleLayoutDef>>; lock?: WorkspaceLock }) =>
+      sameModules(h.modules, modules) && sameLock(h.lock, lock);
     if (here.some((h) => h.name === wanted && same(h)) || saved.some((h) => nameOrCopy(h.name, wanted) && same(h))) continue;
     const name = uniqueName(wanted, here.map((h) => h.name));
-    here.push({ name, modules });
-    creates.push({ name, modules, parts, unlinked: Object.keys(modules).filter((m) => !parts[m]) });
+    here.push({ name, modules, lock });
+    creates.push({ name, modules, parts, unlinked: Object.keys(modules).filter((m) => !parts[m]), ...(lock ? { lock } : {}) });
   }
   return { state: next, creates };
 }
