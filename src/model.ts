@@ -225,6 +225,15 @@ export function partsToModules(
 
 const FORMAT = "safelight-layouts";
 
+export const NOT_A_LAYOUTS_FILE = "This isn't a Safelight layouts file.";
+
+/** Text that isn't a layouts file; the window says so in the interface's language. */
+export class LayoutsFileError extends Error {
+  constructor() {
+    super(NOT_A_LAYOUTS_FILE);
+  }
+}
+
 export interface LayoutsFile {
   format: typeof FORMAT;
   version: 1;
@@ -352,7 +361,7 @@ export function importFile(
   newId: () => string,
 ): { state: LayoutsState; creates: WorkspaceCreate[] } {
   if (!isRecord(file) || file.format !== FORMAT || file.version !== 1)
-    throw new Error("This isn't a Safelight layouts file.");
+    throw new LayoutsFileError();
   let next = state;
   const byName = new Map<string, string>();
   const key = (m: string, name: string) => `${m}\n${name}`;

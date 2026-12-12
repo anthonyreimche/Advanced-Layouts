@@ -1,0 +1,18 @@
+{
+  "“{name}” will be deleted. {workspaces} keeps its arrangement.": {
+    "one": "“{name}” will be deleted. {workspaces} keeps its arrangement.",
+    "other": "“{name}” will be deleted. {workspaces} keep its arrangement."
+  },
+  "{count} workspaces": {
+    "one": "{count} workspace",
+    "other": "{count} workspaces"
+  },
+  "{count} module layouts": {
+    "one": "{count} module layout",
+    "other": "{count} module layouts"
+  },
+  "{count} extension files": {
+    "one": "{count} extension file",
+    "other": "{count} extension files"
+  }
+}

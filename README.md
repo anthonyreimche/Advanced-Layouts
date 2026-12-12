@@ -15,7 +15,11 @@ Your saved layouts become workspaces when you install this extension, and each o
 
 A workspace can also keep the versions of the extensions it was made with. Under its **Versions** button, **Record** notes the versions running each time you update the workspace, and **Lock** notes them and brings them back while the workspace is open, then puts your installed versions back when you leave it. Safelight asks before it uses them (Preferences ▸ Extensions ▸ Workspace extension versions), and a version it hasn't reviewed always asks.
 
-Needs Safelight 3.2.10.
+Needs Safelight 3.2.11.
+
+## Languages
+
+From 1.2.0, on Safelight 3.2.11 or newer, the Layout menu section, the Layouts window and the workspace shortcuts follow Safelight's language: English, French, German, Simplified Chinese and Traditional Chinese. The translations are in `locales/`, keyed by the English text. Workspace and layout names stay as you typed them.
 
 ## Notes
 

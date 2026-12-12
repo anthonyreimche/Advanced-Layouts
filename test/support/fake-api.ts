@@ -18,6 +18,7 @@ import type {
   WindowContribution,
 } from "../../src/safelight";
 import { sameDef } from "../../src/model";
+import en from "../../locales/en.json";
 
 import { EXTENSION_ID } from "../../src/ids";
 
@@ -30,6 +31,7 @@ type FakeMembers = Pick<
   | "unregisterKeybinding"
   | "registerLayoutMenu"
   | "registerWindow"
+  | "i18n"
 > & {
   layouts: SafelightAPI["layouts"];
   settings: SafelightAPI["settings"];
@@ -93,11 +95,46 @@ export interface Rig {
   /** Escape as core's keyboard hook hears it: the newest api.ui.onEscape
    *  taker gets the key. False when nothing took it. */
   pressEscape(): boolean;
+  /** Every key the extension asked api.i18n for, in any language. */
+  asked: Set<string>;
+}
+
+/** A locale file's message: text, or plural forms picked by `count`. */
+export type Message = string | Readonly<{ other: string } & Partial<Record<string, string>>>;
+
+const english: Readonly<Record<string, Message>> = en;
+
+/** Fills `{name}` placeholders and picks a plural form the way core does. */
+function format(message: Message, values: Readonly<Record<string, string | number>> | undefined, language: string): string {
+  const count = values?.count;
+  const text =
+    typeof message === "string"
+      ? message
+      : typeof count === "number"
+        ? (message[`=${count}`] ?? message[new Intl.PluralRules(language).select(count)] ?? message.other)
+        : message.other;
+  return text.replace(/\{(\w+)\}/g, (token, name: string) => (values?.[name] === undefined ? token : String(values[name])));
 }
 
 const CUSTOM = "custom";
 
-export function fakeApi(opts: { modules?: string[]; docks?: Record<string, ModuleLayoutDef>; saved?: SavedLayout[] } = {}): Rig {
+export function fakeApi(
+  opts: {
+    modules?: string[];
+    docks?: Record<string, ModuleLayoutDef>;
+    saved?: SavedLayout[];
+    language?: string;
+    /** The language's locale file; a key it lacks falls back to en.json, then to the key. */
+    messages?: Readonly<Record<string, Message>>;
+  } = {},
+): Rig {
+  const language = opts.language ?? "en";
+  const messages = opts.messages ?? {};
+  const asked = new Set<string>();
+  const t = (key: string, values?: Readonly<Record<string, string | number>>): string => {
+    asked.add(key);
+    return format(messages[key] ?? english[key] ?? key, values, language);
+  };
   const moduleIds = opts.modules ?? ["library", "develop"];
   const docks: Record<string, ModuleLayoutDef> = { ...opts.docks };
   const savedStore = create<{ layouts: Record<string, SavedLayout> }>()(() => ({
@@ -141,6 +178,13 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
     react: React,
     registerKeybinding: (c) => void keybindings.set(c.id, c),
     unregisterKeybinding: (id) => void keybindings.delete(id),
+    i18n: {
+      t,
+      useT: () => t,
+      language: () => language,
+      useLanguage: () => language,
+      onChange: () => () => {},
+    },
     registerLayoutMenu: (c) => void menus.push(c),
     registerWindow: (c) => void windows.push(c),
     layouts: {
@@ -295,6 +339,7 @@ export function fakeApi(opts: { modules?: string[]; docks?: Record<string, Modul
       top();
       return true;
     },
+    asked,
   };
 }
 

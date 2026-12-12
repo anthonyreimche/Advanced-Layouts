@@ -4,15 +4,34 @@
 
 import { React, api } from "./rt";
 import type { Controller } from "./controller";
-import { drifted, type ModuleLayout } from "./model";
+import { LayoutsFileError, NOT_A_LAYOUTS_FILE, drifted, type ModuleLayout } from "./model";
 import { useModuleLabels } from "./modules";
-import type { ListRowAction, SavedLayout } from "./safelight";
+import type { ListRowAction, SafelightAPI, SavedLayout } from "./safelight";
+
+/** api.i18n.t: a message in the interface's language, keyed by its English. */
+type Translate = SafelightAPI["i18n"]["t"];
+
+/** The English text, its placeholders filled, for callers with no api.i18n. */
+const english: Translate = (key, values) =>
+  key.replace(/\{(\w+)\}/g, (token, name: string) => (values?.[name] === undefined ? token : String(values[name])));
+
+/** What a failed save or import says, in the interface's language when it is
+ *  this extension's own. */
+const failure = (err: unknown): string =>
+  err instanceof LayoutsFileError ? api.i18n.t(NOT_A_LAYOUTS_FILE) : err instanceof Error ? err.message : String(err);
 
 /** A name that turns into a field to rename it. While the field is open it
  *  takes Escape, which would otherwise close the window. Enter and Escape put
  *  focus back on the Rename button, as a list row's rename does. */
-function Name(props: { name: string; suffix?: string; label: string; onRename: (name: string) => void }) {
+function Name(props: {
+  name: string;
+  suffix?: string;
+  renameLabel: string;
+  fieldLabel: string;
+  onRename: (name: string) => void;
+}) {
   const { Button, Text, TextInput } = api.ui;
+  const t = api.i18n.useT();
   const [draft, setDraft] = React.useState<string | null>(null);
   const finished = React.useRef(false);
   const refocus = React.useRef(false);
@@ -48,8 +67,8 @@ function Name(props: { name: string; suffix?: string; label: string; onRename: (
           <Button
             size="sm"
             variant="ghost"
-            title="Rename"
-            aria-label={`Rename ${props.label}`}
+            title={t("Rename")}
+            aria-label={props.renameLabel}
             onClick={() => {
               finished.current = false;
               setDraft(props.name);
@@ -65,7 +84,7 @@ function Name(props: { name: string; suffix?: string; label: string; onRename: (
       <TextInput
         autoFocus
         value={draft}
-        aria-label={`New name for ${props.label}`}
+        aria-label={props.fieldLabel}
         onChange={setDraft}
         onBlur={() => finish(true, false)}
         onKeyDown={(e) => {
@@ -89,25 +108,27 @@ function RowLabel({ children }: { children: string }) {
   );
 }
 
-function Move(props: { label: string; onMove: (delta: number) => void; first: boolean; last: boolean }) {
+function Move(props: { upLabel: string; downLabel: string; onMove: (delta: number) => void; first: boolean; last: boolean }) {
   const { Button } = api.ui;
+  const t = api.i18n.useT();
   return (
     <>
-      <Button size="sm" variant="ghost" title="Move up" aria-label={`Move ${props.label} up`} disabled={props.first} onClick={() => props.onMove(-1)}>
+      <Button size="sm" variant="ghost" title={t("Move up")} aria-label={props.upLabel} disabled={props.first} onClick={() => props.onMove(-1)}>
         ↑
       </Button>
-      <Button size="sm" variant="ghost" title="Move down" aria-label={`Move ${props.label} down`} disabled={props.last} onClick={() => props.onMove(1)}>
+      <Button size="sm" variant="ghost" title={t("Move down")} aria-label={props.downLabel} disabled={props.last} onClick={() => props.onMove(1)}>
         ↓
       </Button>
     </>
   );
 }
 
-async function confirmDelete(what: string, extra = ""): Promise<boolean> {
+/** Asks before deleting `name`; `message` says what goes and what stays. */
+async function confirmDelete(name: string, message: string): Promise<boolean> {
   return api.ui.confirmDialog({
-    title: `Delete ${what}?`,
-    message: `${what} will be deleted.${extra}`,
-    confirmLabel: "Delete",
+    title: api.i18n.t("Delete “{name}”?", { name }),
+    message,
+    confirmLabel: api.i18n.t("Delete"),
     variant: "danger",
   });
 }
@@ -128,6 +149,7 @@ function WorkspaceRow(props: {
   const { c, w, labels } = props;
   const { Button, Select, Row, Stack, Card, Text, tokens } = api.ui;
   const { ShortcutField, LayoutExtensionsEditor, WorkspaceLockEditor } = api.components;
+  const t = api.i18n.useT();
   const state = c.state();
   // As in the Layout menu: while a dock edit has Custom picked, the workspace
   // it came from only reads as changed.
@@ -151,44 +173,52 @@ function WorkspaceRow(props: {
             <Name
               name={w.name}
               suffix={c.workspaceEdited(w.id) ? " *" : ""}
-              label={`workspace ${w.name}`}
+              renameLabel={t("Rename workspace {name}", { name: w.name })}
+              fieldLabel={t("New name for workspace {name}", { name: w.name })}
               onRename={(name) => c.renameWorkspace(w.id, name)}
             />
-            <Move label={`workspace ${w.name}`} first={props.index === 0} last={props.index === props.count - 1} onMove={(d) => c.moveWorkspace(w.id, d)} />
+            <Move
+              upLabel={t("Move workspace {name} up", { name: w.name })}
+              downLabel={t("Move workspace {name} down", { name: w.name })}
+              first={props.index === 0}
+              last={props.index === props.count - 1}
+              onMove={(d) => c.moveWorkspace(w.id, d)}
+            />
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Apply workspace ${w.name}`}
-              title="Switch to this workspace"
+              aria-label={t("Apply workspace {name}", { name: w.name })}
+              title={t("Switch to this workspace")}
               onClick={() => c.applyWorkspace(w.id)}
             >
-              Apply
+              {t("Apply")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Update workspace ${w.name}`}
-              title="Save every module's arrangement as it is now into this workspace"
+              aria-label={t("Update workspace {name}", { name: w.name })}
+              title={t("Save every module's arrangement as it is now into this workspace")}
               onClick={() => c.updateWorkspace(w.id, Object.keys(labels))}
             >
-              Update
+              {t("Update")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              aria-label={`Duplicate workspace ${w.name}`}
-              title="Make a copy of this workspace"
+              aria-label={t("Duplicate workspace {name}", { name: w.name })}
+              title={t("Make a copy of this workspace")}
               onClick={() => c.duplicateWorkspace(w.id)}
             >
-              Duplicate
+              {t("Duplicate")}
             </Button>
             <Button
               size="sm"
               variant="ghost"
-              title="Delete this workspace"
-              aria-label={`Delete workspace ${w.name}`}
+              title={t("Delete this workspace")}
+              aria-label={t("Delete workspace {name}", { name: w.name })}
               onClick={async () => {
-                if (await confirmDelete(`“${w.name}”`, " Its module layouts are kept.")) c.deleteWorkspace(w.id);
+                const message = t("“{name}” will be deleted. Its module layouts are kept.", { name: w.name });
+                if (await confirmDelete(w.name, message)) c.deleteWorkspace(w.id);
               }}
             >
               ×
@@ -198,8 +228,8 @@ function WorkspaceRow(props: {
         {Object.entries(labels).map(([m, label]) => {
           const own = !!w.modules[m] && !state.parts[w.id]?.[m];
           const options = [
-            { value: "", label: "Default" },
-            ...(own ? [{ value: OWN, label: "Own arrangement" }] : []),
+            { value: "", label: t("Default") },
+            ...(own ? [{ value: OWN, label: t("Own arrangement") }] : []),
             ...(state.modules[m] ?? []).map((l) => ({ value: l.id, label: l.name })),
           ];
           return (
@@ -207,7 +237,7 @@ function WorkspaceRow(props: {
               <RowLabel>{label}</RowLabel>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <Select
-                  ariaLabel={`${label} layout of ${w.name}`}
+                  ariaLabel={t("{module} layout of {name}", { module: label, name: w.name })}
                   value={own ? OWN : (state.parts[w.id]?.[m] ?? "")}
                   options={options}
                   onChange={(value) => {
@@ -216,15 +246,15 @@ function WorkspaceRow(props: {
                 />
               </div>
               {drifted(state, w, m) && (
-                <Text tone="muted" title="Changed since it was taken from its module layout">
-                  changed
+                <Text tone="muted" title={t("Changed since it was taken from its module layout")}>
+                  {t("changed")}
                 </Text>
               )}
             </Row>
           );
         })}
         <Row gap={8} align="center" style={{ paddingLeft: 16 }}>
-          <RowLabel>Shortcut</RowLabel>
+          <RowLabel>{t("Shortcut")}</RowLabel>
           <div style={{ flex: 1 }}>
             <ShortcutField actionId={c.shortcutId(w.id)} />
           </div>
@@ -232,21 +262,21 @@ function WorkspaceRow(props: {
             size="sm"
             variant="ghost"
             aria-expanded={open === "extensions"}
-            aria-label={`Extensions for ${w.name}`}
-            title="Choose which extensions picking this workspace turns on and off"
+            aria-label={t("Extensions for {name}", { name: w.name })}
+            title={t("Choose which extensions picking this workspace turns on and off")}
             onClick={() => toggle("extensions")}
           >
-            Extensions {open === "extensions" ? "▴" : "▾"}
+            {t("Extensions")} {open === "extensions" ? "▴" : "▾"}
           </Button>
           <Button
             size="sm"
             variant="ghost"
             aria-expanded={open === "versions"}
-            aria-label={`Versions for ${w.name}`}
-            title="Choose whether this workspace keeps the versions of its extensions, and see the ones it keeps"
+            aria-label={t("Versions for {name}", { name: w.name })}
+            title={t("Choose whether this workspace keeps the versions of its extensions, and see the ones it keeps")}
             onClick={() => toggle("versions")}
           >
-            Versions {open === "versions" ? "▴" : "▾"}
+            {t("Versions")} {open === "versions" ? "▴" : "▾"}
           </Button>
         </Row>
         {open === "extensions" && (
@@ -270,102 +300,134 @@ function WorkspaceRow(props: {
 function ModuleLayoutRow(props: { c: Controller; module: string; label: string; l: ModuleLayout; index: number; count: number }) {
   const { c, module, label, l } = props;
   const { ListRow } = api.ui;
+  const t = api.i18n.useT();
   const [renaming, setRenaming] = React.useState(false);
   const current = c.currentModule() === module;
   const showing = c.showing(module)?.id === l.id;
   const users = c.usedBy(module, l.id).map((w) => w.name);
-  const name = `${label} layout ${l.name}`;
-  const elsewhere = `Switch to ${label} to use it`;
+  const named = { module: label, name: l.name };
+  const elsewhere = t("Switch to {module} to use it", { module: label });
   const actions: ListRowAction[] = [
-    { label: `Rename ${name}`, icon: "✎", title: "Rename", onClick: () => setRenaming(true) },
-    { label: `Move ${name} up`, icon: "↑", title: "Move up", disabled: props.index === 0, onClick: () => c.moveModuleLayout(module, l.id, -1) },
+    { label: t("Rename {module} layout {name}", named), icon: "✎", title: t("Rename"), onClick: () => setRenaming(true) },
     {
-      label: `Move ${name} down`,
+      label: t("Move {module} layout {name} up", named),
+      icon: "↑",
+      title: t("Move up"),
+      disabled: props.index === 0,
+      onClick: () => c.moveModuleLayout(module, l.id, -1),
+    },
+    {
+      label: t("Move {module} layout {name} down", named),
       icon: "↓",
-      title: "Move down",
+      title: t("Move down"),
       disabled: props.index === props.count - 1,
       onClick: () => c.moveModuleLayout(module, l.id, 1),
     },
     {
-      label: `Update ${name}`,
-      icon: "Update",
-      title: current ? `Save the ${label} panels as they are now into it, and every workspace using it` : elsewhere,
+      label: t("Update {module} layout {name}", named),
+      icon: t("Update"),
+      title: current ? t("Save the {module} panels as they are now into it, and every workspace using it", { module: label }) : elsewhere,
       disabled: !current,
       onClick: () => c.updateModuleLayout(module, l.id),
     },
-    { label: `Duplicate ${name}`, icon: "Duplicate", title: "Make a copy", onClick: () => c.duplicateModuleLayout(module, l.id) },
+    {
+      label: t("Duplicate {module} layout {name}", named),
+      icon: t("Duplicate"),
+      title: t("Make a copy"),
+      onClick: () => c.duplicateModuleLayout(module, l.id),
+    },
   ];
   return (
     <ListRow
       label={!renaming && showing && c.modified(module) ? `${l.name} *` : l.name}
-      detail={users.length > 0 ? `in ${users.join(", ")}` : undefined}
+      detail={users.length > 0 ? t("in {workspaces}", { workspaces: users.join(", ") }) : undefined}
       current={showing}
       // Not `disabled`: a rename from the row's ✎ puts focus back on this
       // button, which a disabled button can't take.
       aria-disabled={current ? undefined : true}
-      title={current ? `Show it in ${label}` : elsewhere}
+      title={current ? t("Show it in {module}", { module: label }) : elsewhere}
       onClick={() => c.applyModuleLayout(module, l.id)}
       onRename={(next) => c.renameModuleLayout(module, l.id, next)}
       renaming={renaming}
       onRenamingChange={setRenaming}
       actions={actions}
-      removeLabel={`Delete ${name}`}
+      removeLabel={t("Delete {module} layout {name}", named)}
       onRemove={async () => {
-        const kept = users.length ? ` ${users.join(", ")} keep${users.length === 1 ? "s" : ""} its arrangement.` : "";
-        if (await confirmDelete(`“${l.name}”`, kept)) c.deleteModuleLayout(module, l.id);
+        const message = users.length
+          ? t("“{name}” will be deleted. {workspaces} keeps its arrangement.", {
+              name: l.name,
+              workspaces: users.join(", "),
+              count: users.length,
+            })
+          : t("“{name}” will be deleted.", { name: l.name });
+        if (await confirmDelete(l.name, message)) c.deleteModuleLayout(module, l.id);
       }}
     />
   );
 }
 
-/** "a", "a and b", "a, b and c". */
-const listed = (parts: readonly string[]): string =>
-  parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+/** "a", "a and b", "a, b and c": an import adds at most three kinds of thing. */
+const listed = (parts: readonly string[], t: Translate): string =>
+  parts.length === 3
+    ? t("{a}, {b} and {c}", { a: parts[0], b: parts[1], c: parts[2] })
+    : parts.length === 2
+      ? t("{a} and {b}", { a: parts[0], b: parts[1] })
+      : (parts[0] ?? "");
 
 /** Names shown in a notice before it gives only the count. */
 const NAMED_UP_TO = 3;
 
-const counted = (names: readonly string[], why: string): string =>
-  names.length === 0 ? "" : `${names.length} ${why}${names.length <= NAMED_UP_TO ? `: ${names.join(", ")}` : ""}`;
+/** How many were left out for one reason: the message naming them while there
+ *  are few, the one giving only their count past that. */
+const counted = (names: readonly string[], why: { named: string; count: string }, t: Translate): string =>
+  names.length === 0
+    ? ""
+    : names.length <= NAMED_UP_TO
+      ? t(why.named, { count: names.length, names: names.join(", ") })
+      : t(why.count, { count: names.length });
+
+const NO_FILE = {
+  named: "{count} can't be included, as they were installed before Safelight 3.2.10 or not from a release: {names}",
+  count: "{count} can't be included, as they were installed before Safelight 3.2.10 or not from a release",
+};
+const NOT_DOWNLOADED = { named: "{count} couldn't be downloaded: {names}", count: "{count} couldn't be downloaded" };
 
 /** What an export left out, a group per reason, or "" when it left nothing. */
-export function skippedText(skipped: { noFile: readonly string[]; failed: readonly string[] }): string {
-  const parts = [
-    counted(skipped.noFile, "can't be included, as they were installed before Safelight 3.2.10 or not from a release"),
-    counted(skipped.failed, "couldn't be downloaded"),
-  ].filter(Boolean);
-  return parts.length ? `Saved without some extension files. ${parts.join("; ")}.` : "";
+export function skippedText(skipped: { noFile: readonly string[]; failed: readonly string[] }, t: Translate = english): string {
+  const parts = [counted(skipped.noFile, NO_FILE, t), counted(skipped.failed, NOT_DOWNLOADED, t)].filter(Boolean);
+  return parts.length ? t("Saved without some extension files. {reasons}.", { reasons: parts.join("; ") }) : "";
 }
 
 /** Over this, the export asks first: the file is held whole in memory. */
 const LARGE_EXPORT_BYTES = 100 * 1024 * 1024;
 
 async function exportWithFiles(c: Controller): Promise<void> {
+  const t = api.i18n.t;
   try {
     const { text, skipped, bytes } = await c.exportTextWithFiles();
     if (
       bytes > LARGE_EXPORT_BYTES &&
       !(await api.ui.confirmDialog({
-        title: "Save a large file?",
-        message: `The extension files come to ${Math.round(bytes / (1024 * 1024))} MB.`,
-        confirmLabel: "Save",
+        title: t("Save a large file?"),
+        message: t("The extension files come to {size} MB.", { size: Math.round(bytes / (1024 * 1024)) }),
+        confirmLabel: t("Save"),
       }))
     )
       return;
     await api.files.saveText("safelight-layouts.json", text, "application/json");
-    const left = skippedText(skipped);
+    const left = skippedText(skipped, t);
     if (left)
       api.ui.notify({
         tone: "warning",
         message: left,
         action: {
-          label: "Details",
+          label: t("Details"),
           run: () =>
             void api.ui.alertDialog({
-              title: "Extension files left out",
+              title: t("Extension files left out"),
               message: [
-                skipped.noFile.length ? `No fixed file to carry:\n${skipped.noFile.join("\n")}` : "",
-                skipped.failed.length ? `Couldn't be downloaded:\n${skipped.failed.join("\n")}` : "",
+                skipped.noFile.length ? t("No fixed file to carry:\n{files}", { files: skipped.noFile.join("\n") }) : "",
+                skipped.failed.length ? t("Couldn't be downloaded:\n{files}", { files: skipped.failed.join("\n") }) : "",
               ]
                 .filter(Boolean)
                 .join("\n\n"),
@@ -373,7 +435,7 @@ async function exportWithFiles(c: Controller): Promise<void> {
         },
       });
   } catch (err) {
-    api.ui.notify({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+    api.ui.notify({ tone: "error", message: failure(err) });
   }
 }
 
@@ -385,6 +447,7 @@ export function Manager({ controller: c }: { controller: Controller }) {
   api.stores.useUIStore((s) => s.activeModule);
   const labels = useModuleLabels();
   const { Button, List, Row, Section, Stack, Text, TextInput } = api.ui;
+  const t = api.i18n.useT();
   const [name, setName] = React.useState("");
   // As Preferences' search: the first Escape clears a half-typed name, the
   // next closes the window.
@@ -403,18 +466,24 @@ export function Manager({ controller: c }: { controller: Controller }) {
   return (
     <div style={{ height: "100%", overflowY: "auto", padding: 12 }}>
       <Stack gap={16}>
-        <Section title={<span title="A workspace picks one layout for each module, and can turn extensions on and off when you pick it.">Workspaces</span>}>
+        <Section
+          title={
+            <span title={t("A workspace picks one layout for each module, and can turn extensions on and off when you pick it.")}>
+              {t("Workspaces")}
+            </span>
+          }
+        >
           <Stack gap={8}>
             {workspaces.map((w, i) => (
               <WorkspaceRow key={w.id} c={c} w={w} index={i} count={workspaces.length} labels={labels} picked={picked} />
             ))}
-            {workspaces.length === 0 && <Text tone="muted">No workspaces yet.</Text>}
+            {workspaces.length === 0 && <Text tone="muted">{t("No workspaces yet.")}</Text>}
             <Row gap={6} align="center">
               <div style={{ flex: 1 }}>
                 <TextInput
                   value={name}
-                  placeholder="Workspace name"
-                  aria-label="New workspace name"
+                  placeholder={t("Workspace name")}
+                  aria-label={t("New workspace name")}
                   onChange={setName}
                   onKeyDown={(e) => {
                     if (e.key === "Enter") saveWorkspace();
@@ -422,13 +491,13 @@ export function Manager({ controller: c }: { controller: Controller }) {
                 />
               </div>
               <Button size="sm" disabled={!name.trim()} onClick={saveWorkspace}>
-                Save current view as workspace
+                {t("Save current view as workspace")}
               </Button>
             </Row>
           </Stack>
         </Section>
 
-        <Section title="Module layouts">
+        <Section title={t("Module layouts")}>
           <Stack gap={12}>
             {Object.entries(labels).map(([m, label]) => {
               const list = state.modules[m] ?? [];
@@ -436,13 +505,13 @@ export function Manager({ controller: c }: { controller: Controller }) {
                 <Stack key={m} gap={4}>
                   <Text tone="secondary">{label}</Text>
                   {list.length > 0 ? (
-                    <List ariaLabel={`${label} layouts`}>
+                    <List ariaLabel={t("{module} layouts", { module: label })}>
                       {list.map((l, i) => (
                         <ModuleLayoutRow key={l.id} c={c} module={m} label={label} l={l} index={i} count={list.length} />
                       ))}
                     </List>
                   ) : (
-                    <Text tone="muted">None saved.</Text>
+                    <Text tone="muted">{t("None saved.")}</Text>
                   )}
                 </Stack>
               );
@@ -450,34 +519,38 @@ export function Manager({ controller: c }: { controller: Controller }) {
           </Stack>
         </Section>
 
-        <Section title="Share">
+        <Section title={t("Share")}>
           <Row gap={6}>
             <Button
               size="sm"
-              title="Save every workspace and module layout to a file, to move them to another computer or share them. Workspace shortcuts and the extensions they switch stay on this computer; the extension versions a workspace keeps go with it."
+              title={t(
+                "Save every workspace and module layout to a file, to move them to another computer or share them. Workspace shortcuts and the extensions they switch stay on this computer; the extension versions a workspace keeps go with it.",
+              )}
               onClick={() => {
                 api.files.saveText("safelight-layouts.json", c.exportText(), "application/json").catch((err: unknown) => {
-                  api.ui.notify({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+                  api.ui.notify({ tone: "error", message: failure(err) });
                 });
               }}
             >
-              Export…
+              {t("Export…")}
             </Button>
             <Button
               size="sm"
-              title="Save every workspace and module layout with the files of the extension versions locked workspaces keep, so they open on a computer that can't get those versions"
+              title={t(
+                "Save every workspace and module layout with the files of the extension versions locked workspaces keep, so they open on a computer that can't get those versions",
+              )}
               onClick={() => void exportWithFiles(c)}
             >
-              Export with extensions…
+              {t("Export with extensions…")}
             </Button>
-            <Button size="sm" title="Add the workspaces and module layouts from a file" onClick={() => fileInput.current?.click()}>
-              Import…
+            <Button size="sm" title={t("Add the workspaces and module layouts from a file")} onClick={() => fileInput.current?.click()}>
+              {t("Import…")}
             </Button>
             <input
               ref={fileInput}
               type="file"
               accept=".json,application/json"
-              aria-label="Layouts file to import"
+              aria-label={t("Layouts file to import")}
               style={{ display: "none" }}
               onChange={async (e) => {
                 const file = e.target.files?.[0];
@@ -490,21 +563,21 @@ export function Manager({ controller: c }: { controller: Controller }) {
                   if (files.refused > 0)
                     api.ui.notify({
                       tone: "warning",
-                      message: `Safelight didn't keep ${files.refused} of the extension files in this file.`,
+                      message: t("Safelight didn't keep {count} of the extension files in this file.", { count: files.refused }),
                     });
                   if (added.workspaces === 0 && added.moduleLayouts === 0 && files.stored === 0) {
-                    api.ui.notify({ tone: "info", message: "Everything in this file is already here." });
+                    api.ui.notify({ tone: "info", message: t("Everything in this file is already here.") });
                     return;
                   }
                   const counts = [
-                    [added.workspaces, "workspace"],
-                    [added.moduleLayouts, "module layout"],
-                    [files.stored, "extension file"],
+                    [added.workspaces, "{count} workspaces"],
+                    [added.moduleLayouts, "{count} module layouts"],
+                    [files.stored, "{count} extension files"],
                   ] as const;
-                  const parts = counts.flatMap(([n, noun]) => (n > 0 ? [`${n} ${noun}${n === 1 ? "" : "s"}`] : []));
-                  api.ui.notify({ tone: "success", message: `Added ${listed(parts)}.` });
+                  const parts = counts.flatMap(([count, message]) => (count > 0 ? [t(message, { count })] : []));
+                  api.ui.notify({ tone: "success", message: t("Added {items}.", { items: listed(parts, t) }) });
                 } catch (err) {
-                  api.ui.notify({ tone: "error", message: err instanceof Error ? err.message : String(err) });
+                  api.ui.notify({ tone: "error", message: failure(err) });
                 }
               }}
             />

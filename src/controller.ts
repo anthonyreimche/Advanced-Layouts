@@ -6,6 +6,7 @@
 import type { ExtensionFile, ModuleLayoutDef, SafelightAPI, SavedLayout } from "./safelight";
 import {
   EMPTY_STATE,
+  LayoutsFileError,
   addModuleLayout,
   drifted,
   exportFile,
@@ -150,7 +151,7 @@ export function createController(api: SafelightAPI) {
   }
 
   function saveWorkspaceAs(name: string, modules: readonly string[]): string {
-    const wanted = uniqueName(name.trim() || "Workspace", savedList().map((l) => l.name));
+    const wanted = uniqueName(name.trim() || api.i18n.t("Workspace"), savedList().map((l) => l.name));
     const captured = captureParts(state(), modules, wanted);
     const id = api.layouts.saved.save({ name: wanted, modules: captured.defs });
     persist({
@@ -241,7 +242,7 @@ export function createController(api: SafelightAPI) {
   function saveModuleLayoutAs(module: string, name: string): string {
     const def = api.layouts.capture(module);
     if (!def) throw new Error(`There is no "${module}" module.`);
-    const added = addModuleLayout(state(), module, name.trim() || "Layout", def, newId());
+    const added = addModuleLayout(state(), module, name.trim() || api.i18n.t("Layout"), def, newId());
     persist(added.state);
     setBasis(module, added.id);
     bump();
@@ -365,7 +366,10 @@ export function createController(api: SafelightAPI) {
       live.add(id);
       api.registerKeybinding({
         id,
-        label: `Switch to workspace: ${w.name}`,
+        // Safelight translates a registered label under its English, which a
+        // workspace's name makes unique, so the label comes translated and is
+        // registered again when the language changes.
+        label: api.i18n.t("Switch to workspace: {name}", { name: w.name }),
         category: "General",
         defaultCombo: "",
         handler: () => applyWorkspace(w.id),
@@ -448,7 +452,7 @@ export function createController(api: SafelightAPI) {
     try {
       json = JSON.parse(text);
     } catch {
-      throw new Error("This isn't a Safelight layouts file.");
+      throw new LayoutsFileError();
     }
     const s = state();
     const result = importFile(json, s, savedList(), newId);

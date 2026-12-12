@@ -23,4 +23,5 @@ export function activate(host: SafelightAPI): void {
     component: () => <Manager controller={controller} />,
   });
   controller.syncShortcuts();
+  host.i18n.onChange(() => controller.syncShortcuts());
 }
